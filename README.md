@@ -32,7 +32,7 @@ AniLinkService 的 Flutter 客户端。面向自建 AniLinkService / NAS 媒体�
 - Dart ≥ 3.13.5
 - Android：Java 17 + Android SDK
 - Windows：Visual Studio 2022（Desktop development with C++）
-- Linux：`clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libblkid-dev liblzma-dev`
+- Linux：`clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libblkid-dev liblzma-dev libsecret-1-dev libsecret-1-0`
 - iOS/macOS：Xcode + CocoaPods
 
 ## 构建与运行
