@@ -148,12 +148,22 @@ void main() {
             'draft': false,
             'prerelease': false,
             'assets': [
-              {
-                'name': 'AniLinkPlayer-v1.5.0-windows-x64.zip',
-                'browser_download_url': 'https://github.com/owner/repo/releases/download/v1.5.0/AniLinkPlayer-v1.5.0-windows-x64.zip',
-                'size': 1024,
-                'digest': 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-              },
+              for (final name in [
+                'AniLinkPlayer-v1.5.0-arm64-v8a.apk',
+                'AniLinkPlayer-v1.5.0-armeabi-v7a.apk',
+                'AniLinkPlayer-v1.5.0-x86_64.apk',
+                'AniLinkPlayer-v1.5.0-windows-x64.zip',
+                'AniLinkPlayer-v1.5.0-macos.zip',
+                'AniLinkPlayer-v1.5.0-ios-unsigned.ipa',
+                'AniLinkPlayer-v1.5.0-linux-x64.tar.gz',
+              ])
+                {
+                  'name': name,
+                  'browser_download_url':
+                      'https://github.com/owner/repo/releases/download/v1.5.0/$name',
+                  'size': 1024,
+                  'digest': 'sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                },
             ],
           }),
           200,
