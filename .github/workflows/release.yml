@@ -1,0 +1,230 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.47.7'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Validate tag / pubspec / changelog
+        run: dart tool/check_version.dart "${GITHUB_REF_NAME}"
+      - run: dart format --output=none --set-exit-if-changed lib test tool
+      - run: flutter analyze
+      - run: flutter test
+      - name: Extract version
+        id: version
+        run: |
+          VERSION_LINE=$(grep '^version:' pubspec.yaml | awk '{print $2}')
+          echo "version=${VERSION_LINE%%+*}" >> "$GITHUB_OUTPUT"
+          echo "build=${VERSION_LINE##*+}" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::缺少 GitHub Secrets: ANDROID_KEYSTORE_BASE64"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/anilink-upload.jks
+          cat > android/key.properties <<EOF
+          storeFile=../anilink-upload.jks
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+      - run: flutter build apk --release --split-per-abi --dart-define=GITHUB_REPO=${GITHUB_REPOSITORY}
+      - name: Collect Android artifacts
+        run: |
+          V="v${{ needs.validate.outputs.version }}"
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/AniLinkPlayer-${V}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/AniLinkPlayer-${V}-armeabi-v7a.apk"
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk "dist/AniLinkPlayer-${V}-x86_64.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    needs: validate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release --dart-define=GITHUB_REPO=${{ github.repository }}
+      - name: Package Windows build
+        shell: pwsh
+        run: |
+          $V = "v${{ needs.validate.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath "dist\AniLinkPlayer-$V-windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    needs: validate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build macos --release --dart-define=GITHUB_REPO=${{ github.repository }}
+      - name: Package macOS build
+        run: |
+          V="v${{ needs.validate.outputs.version }}"
+          mkdir -p dist
+          APP=$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/AniLinkPlayer-$V-macos.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  ios:
+    needs: validate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign --dart-define=GITHUB_REPO=${{ github.repository }}
+      - name: Package unsigned iOS build
+        run: |
+          V="v${{ needs.validate.outputs.version }}"
+          rm -rf Payload dist
+          mkdir -p Payload dist
+          cp -R build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -qry "dist/AniLinkPlayer-$V-ios-unsigned.ipa" Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libblkid-dev liblzma-dev mpv
+      - run: flutter pub get
+      - run: flutter build linux --release --dart-define=GITHUB_REPO=${{ github.repository }}
+      - name: Package Linux build
+        run: |
+          V="v${{ needs.validate.outputs.version }}"
+          mkdir -p dist
+          tar -C build/linux/x64/release/bundle -czf "dist/AniLinkPlayer-$V-linux-x64.tar.gz" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [validate, android, windows, macos, ios, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*'
+          merge-multiple: true
+          path: dist
+      - name: Build release notes and checksums
+        run: |
+          V="${{ needs.validate.outputs.version }}"
+          awk -v ver="$V" '
+            /^## / {
+              if (found) exit;
+              if (index($0, "## " ver) == 1) { found=1; print; next }
+            }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          cd dist && sha256sum * > SHA256SUMS.txt && cd ..
+          {
+            echo ""
+            echo "### 安装包校验（SHA-256）"
+            echo ""
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+            echo ""
+            echo "更新说明：Android 安装对应架构的 APK；Windows/macOS/Linux 解压后运行；iOS 为未签名 IPA，需自行签名后安装。"
+          } >> release_notes.md
+          ls -lh dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: AniLink Player ${{ github.ref_name }}
+          body_path: release_notes.md
+          files: dist/*
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

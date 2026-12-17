@@ -1,0 +1,6 @@
+# Copy to key.properties and fill in your upload keystore.
+# key.properties is gitignored.
+storeFile=/path/to/your-upload-keystore.jks
+storePassword=
+keyAlias=
+keyPassword=

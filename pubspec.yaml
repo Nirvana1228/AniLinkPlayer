@@ -1,0 +1,38 @@
+name: anilink_player_demo
+description: "AniLink Player — AniLinkService 的 Flutter 媒体客户端。"
+publish_to: 'none'
+version: 1.5.1+5034
+
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  http: ^1.6.0
+  crypto: ^3.0.6
+  shared_preferences: ^2.5.6
+  xml: ^7.1.0
+  path_provider: ^2.1.6
+  package_info_plus: ^10.2.2
+  canvas_danmaku: ^0.3.4
+  flutter_secure_storage: ^11.2.0
+  url_launcher: ^6.3.3
+  file_picker: ^13.6.0
+  # 仅用于导航栏的玻璃材质；固定到已验证的版本，避免 dev 版本漂移。
+  liquid_glass_renderer: 1.0.0-dev.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icon/app_icon.png
