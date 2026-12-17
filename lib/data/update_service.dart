@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,57 @@ class UpdateConfig {
   );
 
   static const String apiBase = 'https://api.github.com';
+
+  /// GitHub Release 资产下载加速链路。构建时可用
+  /// `--dart-define=UPDATE_ASSET_MIRRORS=...,...` 覆盖。
+  static const String _assetMirrorsRaw = String.fromEnvironment(
+    'UPDATE_ASSET_MIRRORS',
+    defaultValue: 'https://gh-proxy.com/,https://ghfast.top/',
+  );
+
+  /// GitHub API 查询加速链路（仅直连失败时启用）。
+  static const String _apiMirrorsRaw = String.fromEnvironment(
+    'UPDATE_API_MIRRORS',
+    defaultValue: 'https://gh-proxy.com/',
+  );
+
+  static List<String> get assetMirrors => parseMirrors(_assetMirrorsRaw);
+
+  static List<String> get apiMirrors => parseMirrors(_apiMirrorsRaw);
+
+  static List<String> parseMirrors(String raw) {
+    final result = <String>[];
+    for (final item in raw.split(',')) {
+      var value = item.trim();
+      if (value.isEmpty) continue;
+      if (!value.endsWith('/')) value = '$value/';
+      final uri = Uri.tryParse(value);
+      if (uri == null || !uri.hasScheme || uri.host.isEmpty) continue;
+      if (!result.contains(value)) result.add(value);
+    }
+    return result;
+  }
+}
+
+/// 一条可供下载的更新源（直连或公共加速链路）。
+@immutable
+class UpdateDownloadSource {
+  const UpdateDownloadSource({
+    required this.url,
+    required this.label,
+    required this.isMirror,
+  });
+
+  final String url;
+  final String label;
+  final bool isMirror;
+}
+
+class _SourceProbe {
+  const _SourceProbe({required this.source, this.elapsedMs});
+
+  final UpdateDownloadSource source;
+  final int? elapsedMs;
 }
 
 @immutable
@@ -75,6 +127,67 @@ class UpdateService {
     return '0.0.0';
   }
 
+  static Future<http.Response> _getRelease(
+    http.Client client,
+    String repo,
+  ) async {
+    final official = Uri.parse(
+      '${UpdateConfig.apiBase}/repos/$repo/releases/latest',
+    );
+    Object? lastError;
+    int? lastStatus;
+    try {
+      final response = await client
+          .get(
+            official,
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'AniLinkPlayer',
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      if (response.statusCode == 200) return response;
+      // 404 是仓库真正没有 Release，换加速链路也不会变；403/5xx
+      // 可能是直连被限流/阻断，继续尝试 API 加速链路。
+      if (response.statusCode == 404) {
+        throw const UpdateException('暂无可用 Release（请确认仓库已发布版本）');
+      }
+      lastStatus = response.statusCode;
+    } on UpdateException {
+      rethrow;
+    } on Object catch (error) {
+      lastError = error;
+    }
+
+    // 直连不可用（或超时）时尝试 API 加速链路，任一链路返回 200 即采用。
+    for (final mirror in UpdateConfig.apiMirrors) {
+      final uri = Uri.tryParse('$mirror$official');
+      if (uri == null) continue;
+      try {
+        final response = await client
+            .get(
+              uri,
+              headers: const {
+                'Accept': 'application/vnd.github+json',
+                'User-Agent': 'AniLinkPlayer',
+              },
+            )
+            .timeout(const Duration(seconds: 10));
+        if (response.statusCode == 200) return response;
+        lastStatus = response.statusCode;
+      } on Object catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastStatus == 403) {
+      throw const UpdateException('GitHub API 请求受限，请稍后重试');
+    }
+    if (lastStatus != null && lastError == null) {
+      throw UpdateException('检查更新失败：HTTP $lastStatus');
+    }
+    throw UpdateException('检查更新失败：${lastError ?? '未知错误'}');
+  }
+
   /// 查询 GitHub 最新正式 Release。没有新版本或没有可用资产时返回 null。
   static Future<UpdateInfo?> checkForUpdates({
     http.Client? client,
@@ -86,24 +199,7 @@ class UpdateService {
     final http.Client httpClient = client ?? http.Client();
     final ownClient = client == null;
     try {
-      final response = await httpClient
-          .get(
-            Uri.parse('${UpdateConfig.apiBase}/repos/$repo/releases/latest'),
-            headers: const {
-              'Accept': 'application/vnd.github+json',
-              'User-Agent': 'AniLinkPlayer',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode == 404) {
-        throw const UpdateException('暂无可用 Release（请确认仓库已发布版本）');
-      }
-      if (response.statusCode == 403) {
-        throw const UpdateException('GitHub API 请求受限，请稍后重试');
-      }
-      if (response.statusCode != 200) {
-        throw UpdateException('检查更新失败：HTTP ${response.statusCode}');
-      }
+      final response = await _getRelease(httpClient, repo);
       final raw = jsonDecode(utf8.decode(response.bodyBytes));
       if (raw is! Map) throw const UpdateException('更新信息格式异常');
       if (raw['draft'] == true || raw['prerelease'] == true) return null;
@@ -192,72 +288,198 @@ class UpdateService {
     return null;
   }
 
+  /// 列出直连与公共加速链路（仅对 GitHub Release 资产生效）。
+  static List<UpdateDownloadSource> _candidateSources(String downloadUrl) {
+    final result = <UpdateDownloadSource>[
+      UpdateDownloadSource(
+        url: downloadUrl,
+        label: 'GitHub 直连',
+        isMirror: false,
+      ),
+    ];
+    final uri = Uri.tryParse(downloadUrl);
+    if (uri == null || uri.host != 'github.com') return result;
+    for (final mirror in UpdateConfig.assetMirrors) {
+      final host = Uri.tryParse(mirror)?.host ?? mirror;
+      result.add(
+        UpdateDownloadSource(
+          url: '$mirror$downloadUrl',
+          label: '$host 加速',
+          isMirror: true,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// 并发探测各渠道的可达性与响应耗时，按最快优先排序。
+  ///
+  /// 探测只发 HEAD，不会下载整份安装包；探测失败的渠道仍保留在末尾
+  /// 作为兜底，避免 HEAD 被个别代理拒绝导致完全无法下载。
+  @visibleForTesting
+  static Future<List<UpdateDownloadSource>> rankDownloadSources(
+    String downloadUrl, {
+    http.Client? client,
+  }) async {
+    final sources = _candidateSources(downloadUrl);
+    if (sources.length <= 1) return sources;
+    final httpClient = client ?? http.Client();
+    final ownClient = client == null;
+    try {
+      final probes = await Future.wait([
+        for (final source in sources) _probeSource(httpClient, source),
+      ]);
+      final reachable =
+          probes.where((probe) => probe.elapsedMs != null).toList()
+            ..sort((a, b) => a.elapsedMs!.compareTo(b.elapsedMs!));
+      final unreachable = probes
+          .where((probe) => probe.elapsedMs == null)
+          .toList();
+      return [
+        for (final probe in reachable) probe.source,
+        for (final probe in unreachable) probe.source,
+      ];
+    } finally {
+      if (ownClient) httpClient.close();
+    }
+  }
+
+  static Future<_SourceProbe> _probeSource(
+    http.Client client,
+    UpdateDownloadSource source,
+  ) async {
+    final stopwatch = Stopwatch()..start();
+    try {
+      final response = await client
+          .head(
+            Uri.parse(source.url),
+            headers: const {'User-Agent': 'AniLinkPlayer', 'Accept': '*/*'},
+          )
+          .timeout(const Duration(seconds: 4));
+      stopwatch.stop();
+      if (response.statusCode >= 200 && response.statusCode < 400) {
+        return _SourceProbe(
+          source: source,
+          elapsedMs: stopwatch.elapsedMilliseconds,
+        );
+      }
+    } on Object {
+      // 探测失败：排到末尾兜底。
+    }
+    return _SourceProbe(source: source);
+  }
+
   /// 下载更新包到临时目录。先写 `.part` 再改名，避免半截文件被安装。
+  ///
+  /// 会自动探测 GitHub 直连和公共加速链路，优先使用响应最快且下载
+  /// 完整的来源；任一路径失败会切换到下一个，并重新做大小/SHA-256 校验。
   static Future<File> downloadUpdate(
     UpdateInfo info, {
     http.Client? client,
     void Function(int received, int total)? onProgress,
+    void Function(String label)? onSourceChanged,
+    @visibleForTesting Directory? directory,
   }) async {
     final asset = info.asset;
     if (asset == null) throw const UpdateException('当前版本没有可下载的安装包');
     final http.Client httpClient = client ?? http.Client();
     final ownClient = client == null;
     try {
-      final request = http.Request('GET', Uri.parse(asset.downloadUrl))
-        ..headers['User-Agent'] = 'AniLinkPlayer';
-      final response = await httpClient
-          .send(request)
-          .timeout(const Duration(seconds: 30));
-      if (response.statusCode != 200) {
-        throw UpdateException('下载更新失败：HTTP ${response.statusCode}');
-      }
-      final dir = await getTemporaryDirectory();
+      final sources = await rankDownloadSources(
+        asset.downloadUrl,
+        client: httpClient,
+      );
+      final dir = directory ?? await getTemporaryDirectory();
+      await dir.create(recursive: true);
       final safeName = asset.name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
       final target = File('${dir.path}/$safeName');
-      final part = File('${target.path}.part');
-      if (await part.exists()) await part.delete();
-      final sink = part.openWrite();
-      final total = response.contentLength ?? asset.size;
-      var received = 0;
-      try {
-        await for (final chunk in response.stream) {
-          sink.add(chunk);
-          received += chunk.length;
-          onProgress?.call(received, total);
-        }
-        await sink.flush();
-        await sink.close();
-      } on Object {
+      Object? lastError;
+      for (final source in sources) {
+        onSourceChanged?.call(source.label);
         try {
-          await sink.close();
-        } on Object {
-          // ignore
-        }
-        rethrow;
-      }
-      if (await target.exists()) await target.delete();
-      if (total > 0 && received != total) {
-        await part.delete();
-        throw UpdateException('更新包不完整：$received/$total 字节');
-      }
-      if (asset.size > 0 && received != asset.size) {
-        await part.delete();
-        throw UpdateException('更新包大小与 Release 声明不一致');
-      }
-      final expectedDigest = _sha256Of(asset.digest);
-      if (expectedDigest != null) {
-        final actualDigest = (await sha256.bind(part.openRead()).first)
-            .toString();
-        if (actualDigest.toLowerCase() != expectedDigest) {
-          await part.delete();
-          throw const UpdateException('更新包 SHA-256 校验失败，已删除下载文件');
+          return await _downloadFromSource(
+            httpClient,
+            source,
+            asset,
+            target,
+            onProgress,
+          );
+        } on Object catch (error) {
+          lastError = error;
+          final part = File('${target.path}.part');
+          try {
+            if (await part.exists()) await part.delete();
+          } on Object {
+            // 清理失败不覆盖原始错误。
+          }
         }
       }
-      await part.rename(target.path);
-      return target;
+      if (lastError is UpdateException) throw lastError;
+      throw UpdateException('下载更新失败：${lastError ?? '没有可用下载链路'}');
     } finally {
       if (ownClient) httpClient.close();
     }
+  }
+
+  static Future<File> _downloadFromSource(
+    http.Client httpClient,
+    UpdateDownloadSource source,
+    UpdateAsset asset,
+    File target,
+    void Function(int received, int total)? onProgress,
+  ) async {
+    final request = http.Request('GET', Uri.parse(source.url))
+      ..headers['User-Agent'] = 'AniLinkPlayer'
+      ..headers['Accept'] = '*/*';
+    final response = await httpClient
+        .send(request)
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode != 200) {
+      throw UpdateException('下载更新失败：HTTP ${response.statusCode}');
+    }
+    final part = File('${target.path}.part');
+    if (await part.exists()) await part.delete();
+    final sink = part.openWrite();
+    final total = response.contentLength ?? asset.size;
+    var received = 0;
+    try {
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 30),
+      )) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+      await sink.flush();
+      await sink.close();
+    } on Object {
+      try {
+        await sink.close();
+      } on Object {
+        // ignore
+      }
+      rethrow;
+    }
+    if (total > 0 && received != total) {
+      await part.delete();
+      throw UpdateException('更新包不完整：$received/$total 字节');
+    }
+    if (asset.size > 0 && received != asset.size) {
+      await part.delete();
+      throw const UpdateException('更新包大小与 Release 声明不一致');
+    }
+    final expectedDigest = _sha256Of(asset.digest);
+    if (expectedDigest != null) {
+      final actualDigest = (await sha256.bind(part.openRead()).first)
+          .toString();
+      if (actualDigest.toLowerCase() != expectedDigest) {
+        await part.delete();
+        throw const UpdateException('更新包 SHA-256 校验失败，已删除下载文件');
+      }
+    }
+    if (await target.exists()) await target.delete();
+    await part.rename(target.path);
+    return target;
   }
 
   /// 只接受 `sha256:<hex>`；其它算法/格式不猜测。

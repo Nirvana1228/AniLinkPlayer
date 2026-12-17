@@ -119,38 +119,56 @@ class _HalfExpandableSheetState extends State<HalfExpandableSheet> {
 
     return Padding(
       padding: EdgeInsets.only(bottom: keyboard),
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: AnimatedContainer(
-          duration: duration,
-          curve: Curves.linearToEaseOut,
-          height: current,
-          onEnd: () {
-            if (_animating) setState(() => _animating = false);
-          },
-          child: AppSheetBody(
-            showHandle: !landscape,
-            onDragStart: () => setState(() => _animating = false),
-            onDragUpdate: (dy) {
-              setState(() {
-                _height = (current - dy).clamp(0.0, full);
-              });
-            },
-            onDragEnd: () {
-              final h = _height ?? half;
-              final mid = (half + full) / 2;
-              if (h <= half - 96) {
-                _settle(SheetDetent.dismissed, half, full);
-              } else if (h >= mid) {
-                _settle(SheetDetent.full, half, full);
-              } else {
-                _settle(SheetDetent.half, half, full);
-              }
-            },
-            onHandleTap: () => Navigator.of(context).maybePop(),
-            child: widget.child,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 面板外的空白区域显式交给遮罩处理。透明占位如果只依赖
+          // showModalBottomSheet 的 route barrier，在高度占满约束时
+          // 会被 BottomSheet 自身的命中区域吞掉，竖屏点上方区域不关闭。
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => Navigator.of(context).maybePop(),
+            child: const SizedBox.expand(),
           ),
-        ),
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              // 面板空白处点击不穿透到背后的关闭区域。
+              onTap: () {},
+              child: AnimatedContainer(
+                duration: duration,
+                curve: Curves.linearToEaseOut,
+                height: current,
+                onEnd: () {
+                  if (_animating) setState(() => _animating = false);
+                },
+                child: AppSheetBody(
+                  showHandle: !landscape,
+                  onDragStart: () => setState(() => _animating = false),
+                  onDragUpdate: (dy) {
+                    setState(() {
+                      _height = (current - dy).clamp(0.0, full);
+                    });
+                  },
+                  onDragEnd: () {
+                    final h = _height ?? half;
+                    final mid = (half + full) / 2;
+                    if (h <= half - 96) {
+                      _settle(SheetDetent.dismissed, half, full);
+                    } else if (h >= mid) {
+                      _settle(SheetDetent.full, half, full);
+                    } else {
+                      _settle(SheetDetent.half, half, full);
+                    }
+                  },
+                  onHandleTap: () => Navigator.of(context).maybePop(),
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

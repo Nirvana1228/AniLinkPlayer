@@ -50,6 +50,11 @@ flutter build apk --release --split-per-abi \
   --dart-define=GITHUB_REPO=owner/repo
 ```
 
+- 检查更新与下载更新包默认支持 GitHub 直连 + 公共加速链路。可用构建参数覆盖镜像列表（逗号分隔，必须以 `/` 结尾或会被自动补全）：
+  - `--dart-define=UPDATE_API_MIRRORS=https://gh-proxy.com/`
+  - `--dart-define=UPDATE_ASSET_MIRRORS=https://gh-proxy.com/,https://ghfast.top/`
+- 资产下载会并发探测各渠道 HEAD 响应耗时，优先使用最快且完整通过大小/SHA-256 校验的来源。
+
 - 客户端读取最新的非 draft、非预发布 GitHub Release，比较 `tag_name` 去掉 `v` 后的 SemVer；
 - 自动按平台/架构匹配资产名：
   - Android：`arm64-v8a` / `armeabi-v7a` / `x86_64` + `.apk`

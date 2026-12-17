@@ -76,6 +76,7 @@ class PlayerPage extends StatefulWidget {
     this.localVideoPath,
     this.localDanmakuPath,
     this.localSubtitlePaths = const [],
+    this.offlineCache,
   });
 
   final AnimeItem item;
@@ -92,6 +93,10 @@ class PlayerPage extends StatefulWidget {
 
   /// 本地字幕文件路径列表（离线）。
   final List<String> localSubtitlePaths;
+
+  /// 下载中心/详情页传入的完整离线缓存（可能属于已删除的服务器，
+  /// 不在当前活动服务器的 DownloadStore 中）。
+  final CachedAnime? offlineCache;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -215,7 +220,18 @@ class _PlayerPageState extends State<PlayerPage>
   bool _episodesFromCacheOnly = false;
 
   /// 从下载中心索引里取本番剧的缓存（同步，冷启动时已加载完毕）。
+  ///
+  /// 如果调用方显式传入了 `offlineCache`（例如缓存来自已经删除的服务器），
+  /// 优先使用它，不能只查当前活动服务器的 store。
   void _loadLocalCache() {
+    final provided = widget.offlineCache;
+    if (provided != null) {
+      _cache = provided;
+      _localEpisodes = {
+        for (final episode in provided.episodes) episode.videoId: episode,
+      };
+      return;
+    }
     final animeId = widget.item.animeId;
     if (animeId == null) return;
     final cache = AppScope.of(context).downloads.byId(animeId);
@@ -3842,6 +3858,17 @@ class _PlayerPageState extends State<PlayerPage>
     );
   }
 
+  bool get _isPhoneDevice {
+    if (kIsWeb) return false;
+    final platform = defaultTargetPlatform;
+    if (platform != TargetPlatform.android && platform != TargetPlatform.iOS) {
+      return false;
+    }
+    // 横屏时不能用当前宽度判断是不是手机：手机横屏宽度也可能接近
+    // 平板，但最短边仍在手机范围。
+    return MediaQuery.sizeOf(context).shortestSide < 600;
+  }
+
   /// 打开完整的番剧详情页。
   Future<void> _openDetailPage() async {
     final animeId = widget.item.animeId ?? int.tryParse(_detail?.animeId ?? '');
@@ -3854,6 +3881,28 @@ class _PlayerPageState extends State<PlayerPage>
     if (wasPlaying) await _controller.pause();
     if (!mounted || _disposed) return;
 
+    // 手机横屏全屏时，详情页本身是竖屏布局；先切回竖屏再进入，
+    // 避免用户进入一个横着的详情页。平板/桌面维持当前横屏双栏。
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final rotateToPortrait = _isPhoneDevice && isLandscape;
+    final wasFullscreen = _fullscreen;
+    if (rotateToPortrait) {
+      if (_fullscreen) setState(() => _fullscreen = false);
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      final deadline = DateTime.now().add(const Duration(milliseconds: 700));
+      while (mounted &&
+          !_disposed &&
+          MediaQuery.orientationOf(context) != Orientation.portrait &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      if (!mounted || _disposed) return;
+    }
+
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => AnimeDetailPage(
@@ -3864,6 +3913,14 @@ class _PlayerPageState extends State<PlayerPage>
         ),
       ),
     );
+    if (!mounted || _disposed) return;
+    if (rotateToPortrait) {
+      if (wasFullscreen) {
+        await _setFullscreen(true);
+      } else {
+        await SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      }
+    }
     if (!mounted || _disposed) return;
     // 回来时让用户自己决定继续播——详情页里可能已经点播了别的集。
     if (wasPlaying && !_controller.playing.value) {

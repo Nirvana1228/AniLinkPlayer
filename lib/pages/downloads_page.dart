@@ -46,12 +46,55 @@ class DownloadsPage extends StatefulWidget {
 }
 
 class _DownloadsPageState extends State<DownloadsPage> {
+  /// 当前活动服务器之外的其他命名空间（包括已删除服务器留下的缓存）。
+  List<DownloadStore> _otherStores = const [];
+  bool _started = false;
+
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(() {});
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    unawaited(_reloadOtherStores());
+  }
+
+  Future<void> _reloadOtherStores() async {
+    if (!mounted) return;
+    final active = AppScope.of(context).downloads;
+    final stores = await DownloadStore.loadAllNamespaces(
+      excludeServerId: active.serverId,
+    );
+    if (!mounted) return;
+    setState(() => _otherStores = stores);
+  }
+
+  List<DownloadEntry> _entries(AppScope scope) {
+    final active = scope.downloads;
+    return [
+      for (final anime in active.animes)
+        DownloadEntry(store: active, anime: anime),
+      for (final store in _otherStores)
+        for (final anime in store.animes)
+          DownloadEntry(store: store, anime: anime),
+    ];
+  }
+
+  String? _sourceLabel(
+    BuildContext context,
+    AppScope scope,
+    DownloadEntry entry,
+  ) {
+    if (identical(entry.store, scope.downloads)) return null;
+    final serverId = entry.store.serverId;
+    if (serverId.isEmpty) return '本地缓存';
+    for (final server in scope.servers.value.servers) {
+      if (server.id == serverId) {
+        return server.name.isEmpty
+            ? '${server.host} · 其他服务器缓存'
+            : '${server.name} · 其他服务器缓存';
+      }
+    }
+    return '已删除的服务器 · 本地缓存';
   }
 
   @override
@@ -86,12 +129,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
             scope.downloadManager.activeVideoIds,
           ]),
           builder: (context, _) {
-            final animes = scope.downloads.animes;
-            if (animes.isEmpty) {
+            final entries = _entries(scope);
+            if (entries.isEmpty) {
               return _buildEmpty(context);
             }
             return RefreshIndicator(
-              onRefresh: scope.downloads.reload,
+              onRefresh: () async {
+                await scope.downloads.reload();
+                await _reloadOtherStores();
+              },
               // 宽屏多列：一部番一张卡，单列在 1100dp 宽上会让每张卡
               // 横向拉到 1000dp 而内容只占左边一半，右边全是空白。
               // 用「最大卡宽」而不是固定 2 列——固定 2 列在 1100dp 上
@@ -115,15 +161,13 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             // 用固定行高而不是 aspectRatio：
                             // 卡片内容是「108dp 封面 + 上下各 10dp 内边距
                             // + 一行展开条(约 34dp)」= 172dp，与宽度无关。
-                            // 用比例算会随列宽漂移，宽屏上展开条会被裁掉。
-                            // 底行的「更多」按钮已收紧到 32dp，这里留 6dp
-                            // 余量，避免字号放大时又顶出 overflow。
-                            mainAxisExtent: 178,
+                            // 多命名空间时摘要多一行来源标签，所以放宽到 196。
+                            mainAxisExtent: 196,
                           ),
-                      itemCount: animes.length,
+                      itemCount: entries.length,
                       itemBuilder: (context, index) => StaggeredFadeIn(
                         index: index,
-                        child: _buildCard(scope, animes[index], grid: true),
+                        child: _buildCard(scope, entries[index], grid: true),
                       ),
                     )
                   : ListView.builder(
@@ -133,10 +177,10 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         14,
                         28 + MediaQuery.paddingOf(context).bottom,
                       ),
-                      itemCount: animes.length + 1,
+                      itemCount: entries.length + 1,
                       itemBuilder: (context, index) {
-                        if (index == animes.length) {
-                          return _buildStorageFooter(context, scope.downloads);
+                        if (index == entries.length) {
+                          return _buildStorageFooter(context, entries);
                         }
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -144,7 +188,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                             index: index,
                             child: _buildCard(
                               scope,
-                              animes[index],
+                              entries[index],
                               grid: false,
                             ),
                           ),
@@ -159,22 +203,28 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   /// 一张缓存卡（手机列表与平板网格共用同一份构造，避免两处走偏）。
-  Widget _buildCard(AppScope scope, CachedAnime anime, {required bool grid}) {
+  Widget _buildCard(AppScope scope, DownloadEntry entry, {required bool grid}) {
+    final anime = entry.anime;
+    final isActive = identical(entry.store, scope.downloads);
+    final manager = scope.downloadManager;
     return _CachedAnimeCard(
-      key: ValueKey('cached-${anime.animeId}'),
+      key: ValueKey('cached-${entry.key}'),
       anime: anime,
-      job: scope.downloadManager.jobOf(anime.animeId),
-      onOpen: () => unawaited(_openDetail(anime)),
-      onDelete: () => unawaited(_confirmDelete(anime)),
-      onCancel: () => scope.downloadManager.cancel(anime.animeId),
-      onRefreshAll: () => unawaited(_refreshAll(anime)),
-      isEpisodeDownloading: scope.downloadManager.isEpisodeDownloading,
-      onDeleteEpisode: (episode) => unawaited(_deleteEpisode(anime, episode)),
-      onRefreshEpisode: (episode) => unawaited(_refreshEpisode(anime, episode)),
-      onPlayEpisode: (episode) => unawaited(_playEpisode(anime, episode)),
+      sourceLabel: _sourceLabel(context, scope, entry),
+      job: isActive ? manager.jobOf(entry.animeId) : null,
+      onOpen: () => unawaited(_openDetail(entry)),
+      onDelete: () => unawaited(_confirmDelete(entry)),
+      onCancel: isActive ? () => manager.cancel(entry.animeId) : () {},
+      onRefreshAll: () => unawaited(_refreshAll(entry)),
+      isEpisodeDownloading: isActive
+          ? manager.isEpisodeDownloading
+          : (_) => false,
+      onDeleteEpisode: (episode) => unawaited(_deleteEpisode(entry, episode)),
+      onRefreshEpisode: (episode) => unawaited(_refreshEpisode(entry, episode)),
+      onPlayEpisode: (episode) => unawaited(_playEpisode(entry, episode)),
       // 网格单元格高度固定，就地展开会溢出，改成弹浮层。
       expandInline: !grid,
-      onShowEpisodes: grid ? () => _showEpisodesSheet(anime) : null,
+      onShowEpisodes: grid ? () => _showEpisodesSheet(entry) : null,
     );
   }
 
@@ -183,24 +233,22 @@ class _DownloadsPageState extends State<DownloadsPage> {
   /// 用浮层而不是就地展开：GridView 的单元格高度由固定 aspectRatio
   /// 决定，展开的内容会被裁掉；浮层还能一次看到全部集数，
   /// 比在窄卡片里滚更舒服。
-  Future<void> _showEpisodesSheet(CachedAnime anime) async {
+  Future<void> _showEpisodesSheet(DownloadEntry entry) async {
     final scope = AppScope.of(context);
+    final entryStore = entry.store;
+    final isActive = identical(entryStore, scope.downloads);
     await showAppSheet<void>(
       context: context,
       builder: (sheetContext) {
         final theme = Theme.of(sheetContext);
-        // 弹层内容必须**订阅**下载索引。
-        //
-        // `anime` 是打开弹层那一刻的快照：在弹层里删掉一集、或者后台
-        // 正好下完一集，标题行的「x / y 集」和每一行的「已缓存」都不会变，
-        // 用户会以为删除没生效。这里每次索引变动都重新取最新条目。
+        // 弹层内容必须**订阅**下载索引。不同命名空间订阅各自的 store。
         return ListenableBuilder(
           listenable: Listenable.merge([
-            scope.downloads,
-            scope.downloadManager.activeVideoIds,
+            entryStore,
+            if (isActive) scope.downloadManager.activeVideoIds,
           ]),
           builder: (context, _) {
-            final latest = scope.downloads.byId(anime.animeId) ?? anime;
+            final latest = entryStore.byId(entry.animeId) ?? entry.anime;
             return DraggableScrollableSheet(
               expand: false,
               initialChildSize: 0.6,
@@ -238,7 +286,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       FilledButton.tonalIcon(
                         onPressed: () {
                           Navigator.of(sheetContext).pop();
-                          unawaited(_openDetail(latest));
+                          unawaited(
+                            _openDetail(
+                              DownloadEntry(store: entryStore, anime: latest),
+                            ),
+                          );
                         },
                         style: FilledButton.styleFrom(
                           visualDensity: VisualDensity.compact,
@@ -256,16 +308,30 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   Divider(height: 1, color: theme.dividerColor),
                   _CachedEpisodeList(
                     anime: latest,
-                    isEpisodeDownloading:
-                        scope.downloadManager.isEpisodeDownloading,
+                    isEpisodeDownloading: isActive
+                        ? scope.downloadManager.isEpisodeDownloading
+                        : (_) => false,
                     onPlay: (episode) {
                       Navigator.of(sheetContext).pop();
-                      unawaited(_playEpisode(latest, episode));
+                      unawaited(
+                        _playEpisode(
+                          DownloadEntry(store: entryStore, anime: latest),
+                          episode,
+                        ),
+                      );
                     },
-                    onDelete: (episode) =>
-                        unawaited(_deleteEpisode(latest, episode)),
-                    onRefresh: (episode) =>
-                        unawaited(_refreshEpisode(latest, episode)),
+                    onDelete: (episode) => unawaited(
+                      _deleteEpisode(
+                        DownloadEntry(store: entryStore, anime: latest),
+                        episode,
+                      ),
+                    ),
+                    onRefresh: (episode) => unawaited(
+                      _refreshEpisode(
+                        DownloadEntry(store: entryStore, anime: latest),
+                        episode,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -325,8 +391,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
   /// 在窄屏上会折成两行小字，既占地方又没人看得懂——改目录的入口在右上角
   /// 的缓存设置里，那里才有「当前路径 + 更换」的完整语义。所以这里只保留
   /// 统计，让底部收成一行。
-  Widget _buildStorageFooter(BuildContext context, DownloadStore store) {
+  Widget _buildStorageFooter(
+    BuildContext context,
+    List<DownloadEntry> entries,
+  ) {
     final theme = Theme.of(context);
+    final totalBytes = entries.fold<int>(
+      0,
+      (sum, entry) => sum + entry.anime.totalBytes,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
       child: Column(
@@ -343,7 +416,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
               ),
               const SizedBox(width: 5),
               Text(
-                '共 ${store.animes.length} 部 · ${_formatBytes(store.totalBytes)}',
+                '共 ${entries.length} 部 · ${_formatBytes(totalBytes)}',
                 style: TextStyle(
                   fontSize: 11.5,
                   color: theme.colorScheme.onSurfaceVariant,
@@ -356,15 +429,17 @@ class _DownloadsPageState extends State<DownloadsPage> {
     );
   }
 
-  Future<void> _openDetail(CachedAnime anime) async {
+  Future<void> _openDetail(DownloadEntry entry) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => AnimeDetailPage(offlineCache: anime),
+        builder: (_) => AnimeDetailPage(offlineCache: entry.anime),
       ),
     );
+    if (mounted) unawaited(_reloadOtherStores());
   }
 
-  Future<void> _confirmDelete(CachedAnime anime) async {
+  Future<void> _confirmDelete(DownloadEntry entry) async {
+    final anime = entry.anime;
     final ok = await showAppConfirm(
       context,
       title: '删除缓存',
@@ -375,12 +450,18 @@ class _DownloadsPageState extends State<DownloadsPage> {
       destructive: true,
     );
     if (ok != true || !mounted) return;
-    await AppScope.of(context).downloads.removeAnime(anime.animeId);
-    if (mounted) setState(() {});
+    await entry.store.removeAnime(entry.animeId);
+    if (mounted) {
+      unawaited(_reloadOtherStores());
+      setState(() {});
+    }
   }
 
   /// 删除某一集（视频 + 弹幕 + 字幕），保留番剧条目。
-  Future<void> _deleteEpisode(CachedAnime anime, CachedEpisode episode) async {
+  Future<void> _deleteEpisode(
+    DownloadEntry entry,
+    CachedEpisode episode,
+  ) async {
     final ok = await showAppConfirm(
       context,
       title: '删除这一集',
@@ -391,13 +472,36 @@ class _DownloadsPageState extends State<DownloadsPage> {
       destructive: true,
     );
     if (ok != true || !mounted) return;
-    await AppScope.of(context).downloads
-        .removeEpisode(anime.animeId, episode.videoId);
-    if (mounted) setState(() {});
+    await entry.store.removeEpisode(entry.animeId, episode.videoId);
+    if (mounted) {
+      unawaited(_reloadOtherStores());
+      setState(() {});
+    }
+  }
+
+  bool _ensureActiveStore(DownloadEntry entry, String action) {
+    final scope = AppScope.of(context);
+    if (identical(entry.store, scope.downloads)) return true;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            '该缓存属于已删除或非当前服务器，无法从当前服务器$action；'
+            '可重新添加对应服务器后再同步，或直接离线播放/删除。',
+          ),
+        ),
+      );
+    return false;
   }
 
   /// 更新某一集的弹幕与字幕（不重下视频）。
-  Future<void> _refreshEpisode(CachedAnime anime, CachedEpisode episode) async {
+  Future<void> _refreshEpisode(
+    DownloadEntry entry,
+    CachedEpisode episode,
+  ) async {
+    if (!_ensureActiveStore(entry, '更新弹幕与字幕')) return;
+    final anime = entry.anime;
     final manager = AppScope.of(context).downloadManager;
     final ok = await manager.refreshDanmaku(anime.animeId, episode.videoId);
     final subs = await manager.refreshSubtitles(anime.animeId, episode.videoId);
@@ -416,7 +520,8 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   /// 从下载中心直接离线播放某一集。
-  Future<void> _playEpisode(CachedAnime anime, CachedEpisode episode) async {
+  Future<void> _playEpisode(DownloadEntry entry, CachedEpisode episode) async {
+    final anime = entry.anime;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => PlayerPage(
@@ -429,6 +534,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
             episodeId: episode.episodeId,
             duration: episode.durationMs,
           ),
+          offlineCache: anime,
           localVideoPath: episode.videoPath,
           localDanmakuPath: episode.danmakuPath,
           localSubtitlePaths: episode.subtitlePaths,
@@ -438,7 +544,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }
 
   /// 整部重新拉一遍弹幕 + 字幕（不重下视频）。
-  Future<void> _refreshAll(CachedAnime anime) async {
+  Future<void> _refreshAll(DownloadEntry entry) async {
+    if (!_ensureActiveStore(entry, '刷新全部弹幕与字幕')) return;
+    final anime = entry.anime;
     final manager = AppScope.of(context).downloadManager;
     final withVideo = anime.episodes.where((e) => e.hasVideo).toList();
     if (withVideo.isEmpty) return;
@@ -455,9 +563,11 @@ class _DownloadsPageState extends State<DownloadsPage> {
       );
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已更新 $danmaku 集弹幕、$subtitles 条字幕')));
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('已更新 $danmaku 集弹幕、$subtitles 条字幕')),
+      );
     setState(() {});
   }
 
@@ -465,18 +575,32 @@ class _DownloadsPageState extends State<DownloadsPage> {
     final scope = AppScope.of(context);
     await showAppSheet<void>(
       context: context,
-      builder: (sheetContext) =>
-          _StorageSheet(store: scope.downloads, settings: scope.settings),
+      builder: (sheetContext) => _StorageSheet(
+        store: scope.downloads,
+        stores: [scope.downloads, ..._otherStores],
+        settings: scope.settings,
+      ),
     );
-    if (mounted) setState(() {});
+    if (mounted) {
+      await _reloadOtherStores();
+      if (mounted) setState(() {});
+    }
   }
 }
 
 /// 缓存设置弹层：缓存目录 + 片源优先顺序 + 清空。
 class _StorageSheet extends StatefulWidget {
-  const _StorageSheet({required this.store, required this.settings});
+  const _StorageSheet({
+    required this.store,
+    required this.stores,
+    required this.settings,
+  });
 
+  /// 当前活动服务器的 store（用于切换缓存根目录）。
   final DownloadStore store;
+
+  /// 包含活动服务器与其它/已删除服务器命名空间的全部 store（统计和清空用）。
+  final List<DownloadStore> stores;
   final SettingsStore settings;
 
   @override
@@ -489,7 +613,14 @@ class _StorageSheetState extends State<_StorageSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final store = widget.store;
+    final totalAnimes = widget.stores.fold<int>(
+      0,
+      (sum, store) => sum + store.animes.length,
+    );
+    final totalBytes = widget.stores.fold<int>(
+      0,
+      (sum, store) => sum + store.totalBytes,
+    );
 
     return SafeArea(
       top: false,
@@ -596,11 +727,11 @@ class _StorageSheetState extends State<_StorageSheet> {
             // `/storage/emulated/0/Android/data/<pkg>/files/anilink_downloads`
             // 既看不懂也占地方，真正需要改目录的人走右上角的缓存设置。
             // 只留一行统计，让用户知道删了能省多少。
-            if (store.animes.isNotEmpty)
+            if (totalAnimes > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
-                  '共 ${store.animes.length} 部 · ${_formatBytes(store.totalBytes)}',
+                  '共 $totalAnimes 部 · ${_formatBytes(totalBytes)}',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: theme.colorScheme.onSurfaceVariant,
@@ -620,31 +751,26 @@ class _StorageSheetState extends State<_StorageSheet> {
                 ),
               )
             else ...[
-              // Android 的 SAF 返回 content:// tree URI，当前下载器只支持
-              // 文件系统路径。不要展示一个点了必然失败的入口；桌面平台
-              // 才提供自定义目录。
-              if (!Platform.isAndroid) ...[
-                _action(
-                  theme,
-                  icon: Icons.drive_folder_upload_rounded,
-                  title: '更改缓存位置',
-                  subtitle: '选一个新目录，已有缓存会自动搬过去',
-                  onTap: () => unawaited(_pickDirectory()),
-                ),
-                _action(
-                  theme,
-                  icon: Icons.restart_alt_rounded,
-                  title: '恢复默认位置',
-                  subtitle: '应用专属外部目录，免权限',
-                  onTap: () => unawaited(_resetDefault()),
-                ),
-              ],
-              if (store.animes.isNotEmpty)
+              _action(
+                theme,
+                icon: Icons.drive_folder_upload_rounded,
+                title: '更换下载文件夹',
+                subtitle: '选一个可写目录，已有缓存会自动搬过去',
+                onTap: () => unawaited(_pickDirectory()),
+              ),
+              _action(
+                theme,
+                icon: Icons.restart_alt_rounded,
+                title: '恢复默认位置',
+                subtitle: '应用专属外部目录，免权限',
+                onTap: () => unawaited(_resetDefault()),
+              ),
+              if (totalAnimes > 0)
                 _action(
                   theme,
                   icon: Icons.delete_sweep_rounded,
                   title: '清空全部缓存',
-                  subtitle: '删除所有已缓存的番剧与文件',
+                  subtitle: '删除所有已缓存的番剧与文件（含其他服务器/已删除服务器缓存）',
                   danger: true,
                   onTap: () => unawaited(_clearAll()),
                 ),
@@ -699,37 +825,35 @@ class _StorageSheetState extends State<_StorageSheet> {
     );
   }
 
-  /// 选目录。
+  /// 选下载文件夹。
   ///
-  /// `file_picker` 13.x 的 `pickDirectory()` 在 Android 返回 `content://`
-  /// tree URI，当前下载器只支持文件系统路径，所以 Android 不提供此入口。
+  /// `file_picker` 的 `pickDirectory()` 在 Android 返回 `content://` tree URI，
+  /// 而媒体播放器/下载器需要真实的文件系统路径；这里使用插件解析出的
+  /// 文件系统路径（Android 上与 SAF tree 对应的主存储路径），再通过
+  /// `changeRoot` 实际搬移验证可写性。不可写时保留原目录并提示原因。
   Future<void> _pickDirectory() async {
-    if (Platform.isAndroid) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Android 使用应用专属缓存目录')));
-      }
-      return;
-    }
+    if (_working) return;
     setState(() => _working = true);
     try {
-      final uri = await FilePicker.pickDirectory(dialogTitle: '选择缓存目录');
-      if (uri == null || !mounted) return;
-      if (uri.scheme == 'content') {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('当前版本仅支持文件系统目录，请使用默认缓存位置')),
-        );
-        return;
-      }
-      final path = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
-      await widget.store.changeRoot(path);
+      // 需要文件系统路径供 libmpv / dart:io 读写；pickDirectory 返回
+      // content:// 无法直接给播放器，这里取插件解析后的物理路径。
+      // ignore: deprecated_member_use
+      final path = await FilePicker.getDirectoryPath(dialogTitle: '选择下载文件夹');
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('缓存位置已改为 $path')));
+      if (path == null || path.trim().isEmpty) return;
+      final normalized = path.trim();
+      final messenger = ScaffoldMessenger.of(context);
+      await widget.store.changeRoot(normalized);
+      if (!mounted) return;
+      Navigator.of(context).maybePop();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('下载文件夹已改为 $normalized')));
     } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('切换失败：$error')));
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('切换失败：$error')));
     } finally {
       if (mounted) setState(() => _working = false);
     }
@@ -737,12 +861,15 @@ class _StorageSheetState extends State<_StorageSheet> {
 
   Future<void> _resetDefault() async {
     setState(() => _working = true);
+    final messenger = ScaffoldMessenger.of(context);
     try {
       final base = await DownloadStore.defaultBaseRoot();
       await widget.store.changeRoot(base.path);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('已恢复默认缓存位置')));
+      Navigator.of(context).maybePop();
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('已恢复默认缓存位置')));
     } on Object catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -757,8 +884,9 @@ class _StorageSheetState extends State<_StorageSheet> {
       context,
       title: '清空全部缓存',
       message:
-          '将删除 ${widget.store.animes.length} 部番剧的全部本地文件，'
-          '该操作不可恢复。',
+          '将删除所有缓存位置中的 '
+          '${widget.stores.fold<int>(0, (sum, store) => sum + store.animes.length)} '
+          '部番剧的全部本地文件，该操作不可恢复。',
       confirmLabel: '清空',
       destructive: true,
     );
@@ -767,12 +895,14 @@ class _StorageSheetState extends State<_StorageSheet> {
     setState(() => _working = true);
     var failed = 0;
     try {
-      for (final anime in [...widget.store.animes]) {
-        try {
-          await widget.store.removeAnime(anime.animeId);
-        } on Object catch (error) {
-          failed++;
-          debugPrint('清空缓存失败 ${anime.animeId}: $error');
+      for (final store in widget.stores) {
+        for (final anime in [...store.animes]) {
+          try {
+            await store.removeAnime(anime.animeId);
+          } on Object catch (error) {
+            failed++;
+            debugPrint('清空缓存失败 ${anime.animeId}: $error');
+          }
         }
       }
     } finally {
@@ -797,6 +927,7 @@ class _CachedAnimeCard extends StatefulWidget {
   const _CachedAnimeCard({
     super.key,
     required this.anime,
+    this.sourceLabel,
     required this.onOpen,
     required this.onDelete,
     required this.onCancel,
@@ -811,6 +942,9 @@ class _CachedAnimeCard extends StatefulWidget {
   });
 
   final CachedAnime anime;
+
+  /// 非当前服务器/已删除服务器缓存的来源标签。
+  final String? sourceLabel;
   final DownloadJob? job;
   final VoidCallback onOpen;
   final VoidCallback onDelete;
@@ -1058,6 +1192,19 @@ class _CachedAnimeCardState extends State<_CachedAnimeCard> {
             ),
           ],
         ),
+        if (widget.sourceLabel != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            widget.sourceLabel!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              color: theme.colorScheme.tertiary,
+            ),
+          ),
+        ],
         if (activeJob != null) ...[
           const SizedBox(height: 8),
           ClipRRect(

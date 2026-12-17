@@ -1,7 +1,7 @@
 name: anilink_player_demo
 description: "AniLink Player — AniLinkService 的 Flutter 媒体客户端。"
 publish_to: 'none'
-version: 1.5.1+5034
+version: 1.5.2+5035
 
 environment:
   sdk: ^3.13.5
@@ -26,6 +26,7 @@ dependencies:
   file_picker: ^13.6.0
   # 仅用于导航栏的玻璃材质；固定到已验证的版本，避免 dev 版本漂移。
   liquid_glass_renderer: 1.0.0-dev.3
+  flutter_markdown_plus: ^1.1.0
 
 dev_dependencies:
   flutter_test:

@@ -443,6 +443,11 @@ class DownloadStore extends ChangeNotifier {
   Directory get root => _root;
   bool get isBusy => _busy;
 
+  /// 当前缓存所属的服务器命名空间（空串表示默认/本地命名空间）。
+  String get serverId => _serverId;
+
+  Directory get baseDirectory => _base;
+
   List<CachedAnime> get animes {
     final list = _anime.values.toList()
       ..sort(
@@ -466,7 +471,7 @@ class DownloadStore extends ChangeNotifier {
     return value.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
   }
 
-  static Future<DownloadStore> load({String? serverId}) async {
+  static Future<Directory> _resolveBase() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_prefsKey);
     var base = await defaultBaseRoot();
@@ -475,9 +480,45 @@ class DownloadStore extends ChangeNotifier {
       if (await candidate.exists()) base = candidate;
     }
     await base.create(recursive: true);
+    return base;
+  }
+
+  static Future<DownloadStore> load({String? serverId}) async {
+    final base = await _resolveBase();
     final store = DownloadStore._(base, _normalizeServerId(serverId));
     await store._readIndex();
     return store;
+  }
+
+  /// 扫描缓存根目录下所有服务器命名空间。
+  ///
+  /// 服务器被删除后其命名空间不再出现在服务器列表中，但磁盘上的
+  /// 视频/弹幕/字幕仍然可播放、可删除。下载中心用这个入口把「已删除
+  /// 服务器留下的缓存」和其它服务器的缓存一起展示，避免变成不可见
+  /// 的孤儿文件。传入 [excludeServerId] 跳过当前已由 `AppScope.downloads`
+  /// 持有的命名空间。
+  static Future<List<DownloadStore>> loadAllNamespaces({
+    String? excludeServerId,
+  }) async {
+    final base = await _resolveBase();
+    final exclude = _normalizeServerId(excludeServerId);
+    final stores = <DownloadStore>[];
+    try {
+      await for (final entity in base.list(followLinks: false)) {
+        if (entity is! Directory) continue;
+        final dirName = entity.uri.pathSegments.lastWhere(
+          (segment) => segment.isNotEmpty,
+        );
+        final namespace = dirName == '_default' ? '' : dirName;
+        if (namespace == exclude) continue;
+        final store = DownloadStore._(base, namespace);
+        await store._readIndex();
+        if (store._anime.isNotEmpty) stores.add(store);
+      }
+    } on Object catch (error) {
+      debugPrint('扫描下载命名空间失败: $error');
+    }
+    return stores;
   }
 
   /// 默认的父目录（实际每个服务器取其下 `<serverId>/` 子目录）。
@@ -822,4 +863,16 @@ class DownloadStore extends ChangeNotifier {
     }
     return null;
   }
+}
+
+/// 下载中心展示的一条缓存及其所属命名空间。
+@immutable
+class DownloadEntry {
+  const DownloadEntry({required this.store, required this.anime});
+
+  final DownloadStore store;
+  final CachedAnime anime;
+
+  String get key => '${store.serverId}:${anime.animeId}';
+  int get animeId => anime.animeId;
 }

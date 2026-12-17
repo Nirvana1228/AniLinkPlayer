@@ -25,6 +25,7 @@ import 'downloads_page.dart';
 import 'history_page.dart';
 import 'message_center_page.dart';
 import 'player_page.dart';
+import 'server_list_page.dart';
 import 'trending_board_page.dart';
 
 /// 首页。
@@ -755,7 +756,11 @@ class _SiteTitleButton extends StatelessWidget {
   }
 
   Future<void> _openServerManage(BuildContext context) async {
-    Navigator.of(context).popUntil((route) => route.isFirst);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => const ServerListPage(management: true),
+      ),
+    );
   }
 }
 

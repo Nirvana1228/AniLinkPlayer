@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/update_service.dart';
@@ -67,52 +68,70 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
   }
 
   Future<void> _showUpdateDialog(UpdateInfo info) async {
+    final notes = info.notes.trim();
     final action = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('发现新版本 v${info.version}'),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('当前版本：v$_version'),
-                if (info.asset != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    '安装包：${info.asset!.name}'
-                    '${info.asset!.size > 0 ? '（${_formatBytes(info.asset!.size)}）' : ''}',
-                    style: Theme.of(dialogContext).textTheme.bodySmall,
-                  ),
+      builder: (dialogContext) {
+        final theme = Theme.of(dialogContext);
+        final markdownStyle = MarkdownStyleSheet.fromTheme(theme).copyWith(
+          p: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+          h1: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+          h2: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+          h3: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+          listBullet: theme.textTheme.bodySmall?.copyWith(height: 1.45),
+          blockSpacing: 8,
+        );
+        return AlertDialog(
+          title: Text('发现新版本 v${info.version}'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('当前版本：v$_version'),
+                  if (info.asset != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '安装包：${info.asset!.name}'
+                      '${info.asset!.size > 0 ? '（${_formatBytes(info.asset!.size)}）' : ''}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  if (notes.isEmpty)
+                    Text('暂无更新说明', style: theme.textTheme.bodySmall)
+                  else
+                    MarkdownBody(
+                      data: notes,
+                      selectable: true,
+                      styleSheet: markdownStyle,
+                    ),
                 ],
-                const SizedBox(height: 12),
-                Text(
-                  info.notes.trim().isEmpty ? '暂无更新说明' : info.notes.trim(),
-                  style: Theme.of(dialogContext).textTheme.bodySmall,
-                ),
-              ],
+              ),
             ),
           ),
-        ),
-        actions: [
-          if (info.releaseUrl.isNotEmpty)
+          actions: [
+            if (info.releaseUrl.isNotEmpty)
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop('release'),
+                child: const Text('打开发布页'),
+              ),
             TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop('release'),
-              child: const Text('打开发布页'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('稍后'),
             ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('稍后'),
-          ),
-          if (info.asset != null)
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop('install'),
-              child: const Text('下载并安装'),
-            ),
-        ],
-      ),
+            if (info.asset != null)
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop('install'),
+                child: const Text('下载并安装'),
+              ),
+          ],
+        );
+      },
     );
     if (!mounted) return;
     if (action == 'install') {
@@ -134,6 +153,10 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
     try {
       final file = await UpdateService.downloadUpdate(
         info,
+        onSourceChanged: (label) {
+          if (!mounted) return;
+          setState(() => _status = '正在通过 $label 下载更新包…');
+        },
         onProgress: (received, total) {
           if (!mounted) return;
           setState(() {
@@ -238,6 +261,16 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
             value: _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null,
           ),
           const SizedBox(height: 6),
+          if (_status != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                _status!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           Text(
             _total > 0
                 ? '正在下载 ${_formatBytes(_received)} / ${_formatBytes(_total)}'

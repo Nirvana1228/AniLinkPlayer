@@ -680,6 +680,7 @@ class _AnimeDetailPageState extends State<AnimeDetailPage>
         builder: (_) => PlayerPage(
           item: item,
           startAt: startAt,
+          offlineCache: _offline ? _cache : null,
           // 离线播放：把本地路径交给播放器，它就不会再去请求流地址
           localVideoPath: cached?.hasVideo == true ? cached!.videoPath : null,
           localDanmakuPath: cached?.danmakuPath,
@@ -729,25 +730,6 @@ class _AnimeDetailPageState extends State<AnimeDetailPage>
       if (!ok) _toast('没有可打开该链接的应用');
     } on Object catch (error) {
       _toast('打开链接失败：$error');
-    }
-  }
-
-  Future<void> _searchSource(String title) async {
-    final api = AppScope.of(context).api;
-    try {
-      final matches = await api.searchDandanAnimes(title);
-      if (!mounted) return;
-      if (matches.isEmpty) {
-        _toast('弹弹番剧库里没有匹配到该条目');
-        return;
-      }
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => AnimeDetailPage(animeId: matches.first.animeId),
-        ),
-      );
-    } on Object catch (error) {
-      _toast('搜索失败：$error');
     }
   }
 
@@ -1357,7 +1339,14 @@ class _AnimeDetailPageState extends State<AnimeDetailPage>
             height: 1,
             fontWeight: FontWeight.w700,
             color: theme.colorScheme.primary,
-            shadows: const [Shadow(color: Colors.black87, blurRadius: 10)],
+            // 头部压在暗色模糊封面上，浅色柔光阴影比黑色硬阴影更干净。
+            shadows: [
+              Shadow(
+                color: Colors.white.withValues(alpha: 0.55),
+                blurRadius: 10,
+                offset: const Offset(0, 1),
+              ),
+            ],
           ),
         ),
         const SizedBox(width: 10),
@@ -1528,16 +1517,21 @@ class _AnimeDetailPageState extends State<AnimeDetailPage>
         manager.jobs,
       ]),
       builder: (context, _) {
-        final cachedIds =
-            (_animeId == null
-                ? null
-                : scope.downloads
-                      .byId(_animeId!)
-                      ?.episodes
+        final cachedIds = _offline
+            ? (_cache?.episodes
                       .where((e) => e.hasVideo)
                       .map((e) => e.videoId)
-                      .toSet()) ??
-            const <String>{};
+                      .toSet() ??
+                  const <String>{})
+            : ((_animeId == null
+                      ? null
+                      : scope.downloads
+                            .byId(_animeId!)
+                            ?.episodes
+                            .where((e) => e.hasVideo)
+                            .map((e) => e.videoId)
+                            .toSet()) ??
+                  const <String>{});
 
         // 已缓存集数按**剧集**统计，不是按视频文件
         // 一集有多个片源时，按文件数算会得出「已缓存 11/9」这种荒谬数字
@@ -1959,28 +1953,14 @@ class _AnimeDetailPageState extends State<AnimeDetailPage>
   // ---- 其余信息----
 
   Widget _buildNoEpisodes(ThemeData theme) {
-    final title = _detail?.primaryTitle ?? widget.fallbackTitle;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _bgmMode ? '该条目尚未收录片源' : '这部番剧在本地媒体库里暂无剧集',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          if (title != null && title.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: () => unawaited(_searchSource(title)),
-              icon: const Icon(Icons.travel_explore_rounded, size: 18),
-              label: Text('按「$title」搜索片源'),
-            ),
-          ],
-        ],
+      child: Text(
+        _bgmMode ? '该条目尚未收录片源' : '这部番剧在本地媒体库里暂无剧集',
+        style: TextStyle(
+          fontSize: 12.5,
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app_scope.dart';
@@ -18,6 +19,7 @@ import 'data/settings_store.dart';
 import 'data/site_info_store.dart';
 import 'data/unread_store.dart';
 import 'design/design_tokens.dart';
+import 'pages/main_shell.dart';
 import 'pages/server_list_page.dart';
 import 'theme.dart';
 import 'utils/diag_log.dart';
@@ -240,20 +242,76 @@ class _AniLinkPlayerDemoState extends State<AniLinkPlayerDemo> {
                 : const Duration(milliseconds: 200),
             themeAnimationCurve: AppMotion.emphasized,
             // 续签遮罩挂在 MaterialApp 之上，保证任何页面都能盖住。
-            builder: (context, child) => AppDesign(
-              // 设计 token 挂在 MaterialApp 的 builder 里而不是外面：
-              // builder 在 Theme 之内，`AppSurface` 同时能读到 Theme
-              // 与 token，两者不会出现「主题已换、圆角没换」的中间帧。
-              tokens: tokensFor(settings.uiStyle),
-              child: AuthRefreshOverlay(
-                auth: widget.auth,
-                child: child ?? const SizedBox.shrink(),
-              ),
-            ),
-            home: const ServerListPage(),
+            builder: (context, child) {
+              // 全应用默认状态栏样式跟随当前明暗主题。首页等没有 AppBar
+              // 的页面此前会继承系统默认的浅色图标，在浅色背景上完全看不清。
+              final mode = settings.themeMode;
+              final platformBrightness =
+                  MediaQuery.maybePlatformBrightnessOf(context) ??
+                  WidgetsBinding.instance.platformDispatcher.platformBrightness;
+              final brightness = switch (mode) {
+                AppThemeMode.light => Brightness.light,
+                AppThemeMode.dark => Brightness.dark,
+                AppThemeMode.system => platformBrightness,
+              };
+              final isDark = brightness == Brightness.dark;
+              final overlayStyle = SystemUiOverlayStyle(
+                statusBarColor: Colors.transparent,
+                statusBarIconBrightness: isDark
+                    ? Brightness.light
+                    : Brightness.dark,
+                statusBarBrightness: isDark
+                    ? Brightness.dark
+                    : Brightness.light,
+                systemNavigationBarColor: Colors.transparent,
+                systemNavigationBarDividerColor: Colors.transparent,
+                systemNavigationBarIconBrightness: isDark
+                    ? Brightness.light
+                    : Brightness.dark,
+                systemStatusBarContrastEnforced: false,
+                systemNavigationBarContrastEnforced: false,
+              );
+              return AppDesign(
+                // 设计 token 挂在 MaterialApp 的 builder 里而不是外面：
+                // builder 在 Theme 之内，`AppSurface` 同时能读到 Theme
+                // 与 token，两者不会出现「主题已换、圆角没换」的中间帧。
+                tokens: tokensFor(settings.uiStyle),
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: overlayStyle,
+                  child: AuthRefreshOverlay(
+                    auth: widget.auth,
+                    child: child ?? const SizedBox.shrink(),
+                  ),
+                ),
+              );
+            },
+            home: const _AppRoot(),
           );
         },
       ),
+    );
+  }
+}
+
+/// 应用根页面：配置过服务器时直接进入服务器内的主框架，只有尚未配置
+/// 任何服务器时才展示服务器管理页。这样首页/详情页返回不会退回管理页，
+/// 管理服务器改为二级页面从首页菜单主动进入。
+class _AppRoot extends StatelessWidget {
+  const _AppRoot();
+
+  @override
+  Widget build(BuildContext context) {
+    final servers = AppScope.of(context).servers;
+    return ValueListenableBuilder<ServerState>(
+      valueListenable: servers,
+      builder: (context, state, _) {
+        final active = state.activeServer;
+        if (active == null) return const ServerListPage();
+        return MainShell(
+          key: ValueKey<String>('shell:${active.id}:${active.baseUrl}'),
+          serverId: active.id,
+        );
+      },
     );
   }
 }

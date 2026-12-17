@@ -152,6 +152,7 @@ class AuthManager extends ValueNotifier<AuthState> {
     required String password,
     required bool remember,
     ServerProfile? server,
+    bool upsertServer = true,
   }) async {
     final target = server ?? currentServer;
     if (target == null) {
@@ -166,7 +167,9 @@ class AuthManager extends ValueNotifier<AuthState> {
       await _credentials.saveToken(target.id, token);
       _tokenCache[target.id] = token;
       await _credentials.savePassword(target.id, remember ? password : '');
-      await _servers.upsert(target.copyWith(username: account));
+      if (upsertServer) {
+        await _servers.upsert(target.copyWith(username: account));
+      }
 
       if (currentServer?.id == target.id) {
         value = AuthState(

@@ -112,12 +112,52 @@ class TrendingBoard {
       }
     }
 
+    final title = summaryMap['title']?.toString() ?? '榜单';
+    final period = summaryMap['period']?.toString();
+    var dateFrom = summaryMap['dateFrom']?.toString();
+    var dateTo = summaryMap['dateTo']?.toString();
+    // 弹弹当前季度榜的 summary 有时把 dateFrom/dateTo 都填成最新数据日
+    // （如 2026-12-16 ~ 2026-12-16）。「本季新番榜」展示成同一天既
+    // 误导又会被误认为日榜；当区间退化时按数据日期所在的自然季度修正。
+    if (period == 'season' || period == 'current-season') {
+      final brokenRange =
+          dateFrom == null ||
+          dateTo == null ||
+          dateFrom.trim().isEmpty ||
+          dateTo.trim().isEmpty ||
+          dateFrom.trim() == dateTo.trim();
+      if (brokenRange) {
+        final anchor =
+            _parseDate(summaryMap['latestDataDate']?.toString()) ??
+            _parseDate(dateTo) ??
+            _parseDate(dateFrom) ??
+            DateTime.now();
+        final quarterStartMonth = ((anchor.month - 1) ~/ 3) * 3 + 1;
+        final start = DateTime(anchor.year, quarterStartMonth, 1);
+        final end = DateTime(anchor.year, quarterStartMonth + 3, 0);
+        dateFrom = _formatDate(start);
+        dateTo = _formatDate(end);
+      }
+    }
+
     return TrendingBoard(
-      title: summaryMap['title']?.toString() ?? '榜单',
-      period: summaryMap['period']?.toString(),
-      dateFrom: summaryMap['dateFrom']?.toString(),
-      dateTo: summaryMap['dateTo']?.toString(),
+      title: title,
+      period: period,
+      dateFrom: dateFrom,
+      dateTo: dateTo,
       items: List<TrendingItem>.unmodifiable(items),
     );
+  }
+
+  static DateTime? _parseDate(String? raw) {
+    final text = raw?.trim();
+    if (text == null || text.isEmpty) return null;
+    return DateTime.tryParse(text);
+  }
+
+  static String _formatDate(DateTime value) {
+    final month = value.month.toString().padLeft(2, '0');
+    final day = value.day.toString().padLeft(2, '0');
+    return '${value.year}-$month-$day';
   }
 }

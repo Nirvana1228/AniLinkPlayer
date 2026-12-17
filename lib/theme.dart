@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'design/clean_palette.dart';
 import 'design/design_tokens.dart';
@@ -144,6 +145,20 @@ ThemeData buildTheme({
       elevation: 0,
       centerTitle: false,
       scrolledUnderElevation: 0,
+      // 透明 AppBar 的默认亮度估算会把背景当作纯黑，浅色主题下生成
+      // 白色状态栏图标，铺在浅色页面上几乎看不见。显式跟随主题亮度。
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarIconBrightness: isDark
+            ? Brightness.light
+            : Brightness.dark,
+        systemStatusBarContrastEnforced: false,
+        systemNavigationBarContrastEnforced: false,
+      ),
       // surfaceTint 会在滚动时把顶栏染成主题色，和「透明顶栏 + 页面自绘」冲突。
       surfaceTintColor: Colors.transparent,
     ),

@@ -268,20 +268,11 @@ class HomeButton extends StatelessWidget {
 
 /// 退回主框架（[MainShell] 所在的那一层）并把导航切到首页。
 ///
-/// 为什么不用 `popUntil((r) => r.isFirst)`：根路由是服务器列表页，
-/// 「回首页」把用户送到服务器管理会非常困惑。这里按**路由名**找主框架，
-/// 找不到再退回栈底兜底。
+/// 配置过服务器时根路由本身就是 [MainShell]，退到栈底后直接通知它切回
+/// 首页 Tab；未配置服务器的首次引导页没有注册回调，退到栈底即可。
 void popToHome(BuildContext context) {
-  final navigator = Navigator.of(context);
-  var found = false;
-  navigator.popUntil((route) {
-    if (route.settings.name == MainShell.routeName) {
-      found = true;
-      return true;
-    }
-    return route.isFirst;
-  });
-  if (found) MainShell.requestHomeTab();
+  Navigator.of(context).popUntil((route) => route.isFirst);
+  MainShell.requestHomeTab();
 }
 
 /// 二级页统一 AppBar：返回键在左，**紧挨着**一个回首页按钮。

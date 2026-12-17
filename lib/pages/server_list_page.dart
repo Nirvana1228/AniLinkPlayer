@@ -11,7 +11,6 @@ import '../data/site_name_resolver.dart';
 import '../utils/breakpoints.dart';
 import '../widgets/server_edit_sheet.dart';
 import 'downloads_page.dart';
-import 'main_shell.dart';
 import 'settings_page.dart';
 import 'trending_board_page.dart' show SecondaryAppBar;
 
@@ -37,15 +36,19 @@ import 'trending_board_page.dart' show SecondaryAppBar;
 /// * 只有一台服务器且是默认时，进入时**自动跳转**它的媒体库，
 ///   让「只有一个站」的用户感觉不到这一层。
 class ServerListPage extends StatefulWidget {
-  const ServerListPage({super.key});
+  const ServerListPage({super.key, this.management = false});
+
+  /// 作为从首页弹出的二级「服务器管理」页面显示。
+  ///
+  /// 根页面在已有服务器时是 `MainShell`，不再停留在服务器管理；只有
+  /// 尚未配置任何服务器时，根页面才展示本页的首次配置界面。
+  final bool management;
 
   @override
   State<ServerListPage> createState() => _ServerListPageState();
 }
 
 class _ServerListPageState extends State<ServerListPage> {
-  bool _autoEntered = false;
-
   /// 每台服务器的站点名请求只创建一次，避免每次 build 新建 Future
   /// 导致站点名在 waiting/loaded 之间闪烁。
   final Map<String, Future<String?>> _siteNameFutures = {};
@@ -70,17 +73,14 @@ class _ServerListPageState extends State<ServerListPage> {
     return ValueListenableBuilder(
       valueListenable: scope.servers,
       builder: (context, state, _) {
-        // 只有一台服务器：直接进它的媒体库，少一次点击。
-        //
-        // 限定在 `_tab == 0`：用户可能是特意点回「下载」tab 的，
-        // 这时再把他拽进媒体库就成了「点哪都进不去下载」。
-        if (!_autoEntered && _tab == 0 && state.servers.length == 1) {
-          _autoEntered = true;
-          final only = state.servers.first;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            unawaited(_enter(only));
-          });
+        if (widget.management) {
+          return Scaffold(
+            appBar: const SecondaryAppBar(title: '服务器管理', showHome: false),
+            body: state.isEmpty
+                ? _buildEmpty(theme)
+                : _buildList(state.servers, state.defaultServerId),
+            floatingActionButton: state.isEmpty ? null : _buildFab(theme),
+          );
         }
 
         // 下载 tab 不放英文/重复的标题栏：`DownloadsPage` 自带一条
@@ -471,7 +471,7 @@ class _ServerListPageState extends State<ServerListPage> {
       title: '删除服务器',
       message:
           '将移除「${server.name.isEmpty ? server.host : server.name}」'
-          '及其保存的登录凭据。\n\n媒体库里的文件不受影响，随时可以重新添加。',
+          '及其保存的登录凭据。\n\n已下载的本地缓存不会删除，仍可在下载中心查看和管理。',
       confirmLabel: '删除',
       destructive: true,
     );
@@ -482,6 +482,12 @@ class _ServerListPageState extends State<ServerListPage> {
     // 中途若用户立刻添加同地址服务器，可能读到上一台的残留密码。
     await scope.auth.forgetServer(server.id);
     await scope.servers.remove(server.id);
+    if (!mounted) return;
+    // 管理页里删掉最后一台服务器后，根页面会自动变回首次配置界面；
+    // 这里把管理页 pop 掉，避免两层服务器列表叠在一起。
+    if (widget.management && scope.servers.value.isEmpty) {
+      Navigator.of(context).maybePop();
+    }
   }
 
   Future<void> _edit({ServerProfile? server}) async {
@@ -489,63 +495,59 @@ class _ServerListPageState extends State<ServerListPage> {
     if (result == null || !mounted) return;
 
     final scope = AppScope.of(context);
-    await scope.servers.upsert(result.profile);
-    if (!mounted) return;
-
-    if (result.password != null) {
-      await scope.credentials.savePassword(result.profile.id, result.password!);
-    }
-
-    // 首次配置就填了账号密码 → 直接自动登录。
-    //
-    // 之前的流程是「保存 → 进库 → 发现是未登录 → 用户再手动点一次登录」，
-    // 而账号密码明明刚刚才填过，属于白让用户重复劳动。
-    // 登录失败不拦进库：服务器地址可能是通的、只是账号错了，
-    // 用户进去以后仍能手动登录（并在登录面板看到失败原因）。
+    final profile = result.profile;
     final password = result.password;
-    if (password != null && result.profile.username.trim().isNotEmpty) {
-      await _autoLogin(
-        result.profile,
-        password,
-        remember: result.rememberPassword,
-      );
+    String? loginError;
+    var loggedIn = false;
+
+    // 首次配置或编辑后直接填了账号密码：先登录成功再写入服务器列表，
+    // 避免根页面在登录尚未完成时就把服务器页替换掉。
+    if (password != null &&
+        password.isNotEmpty &&
+        profile.username.trim().isNotEmpty) {
+      try {
+        await scope.auth.login(
+          account: profile.username.trim(),
+          password: password,
+          remember: result.rememberPassword,
+          server: profile,
+          // 登录成功后再由下面统一 upsert，保证根页面切换是最后一步。
+          upsertServer: false,
+        );
+        loggedIn = true;
+      } on Object catch (error) {
+        loginError = error.toString();
+      }
       if (!mounted) return;
+    } else if (password != null && result.rememberPassword) {
+      await scope.credentials.savePassword(profile.id, password);
     }
 
-    // 刚添加/编辑完直接进媒体库，符合「加完就想用」的预期。
+    // 登录成功/编辑已有服务器时先同步认证状态到目标服务器。
+    // 必须在 upsert/markUsed 触发根页面重建之前完成。
+    await scope.auth.switchServer(profile);
     if (!mounted) return;
-    if (result.connectAfterSave) {
-      await _enter(result.profile);
-    }
-  }
 
-  /// 用刚填好的账号密码登录一次。
-  ///
-  /// 显式把 [profile] 传给 `login`：此刻它可能还不是「默认服务器」，
-  /// 按 `currentServer` 登录会打到旧站点上——这正是首次配置完却
-  /// 仍然显示未登录的原因之一。
-  Future<void> _autoLogin(
-    ServerProfile profile,
-    String password, {
-    required bool remember,
-  }) async {
-    final scope = AppScope.of(context);
-    try {
-      await scope.auth.login(
-        account: profile.username.trim(),
-        password: password,
-        remember: remember,
-        server: profile,
-      );
-      if (!mounted) return;
+    await scope.servers.upsert(profile);
+    if (!mounted) {
+      // 首次添加服务器时根页面会从首次配置页切换到主框架；
+      // 此时登录与 upsert 都已完成，无需再执行后续导航。
+      return;
+    }
+
+    if (loginError != null) {
+      _toast('自动登录失败：$loginError');
+    } else if (loggedIn) {
       _toast('已登录 ${profile.username}');
-    } on Object catch (error) {
-      if (!mounted) return;
-      _toast('自动登录失败：$error');
+    }
+
+    if (result.connectAfterSave) {
+      await _enter(profile);
     }
   }
 
   void _toast(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -553,16 +555,15 @@ class _ServerListPageState extends State<ServerListPage> {
 
   Future<void> _enter(ServerProfile server) async {
     final scope = AppScope.of(context);
-    await scope.servers.markUsed(server.id);
-    // 先恢复该服务器自己的登录态，再进入主框架，避免首屏请求裸奔/带错 token。
+    // 先恢复该服务器自己的登录态，再切换活动服务器并进入主框架，
+    // 避免首屏请求裸奔/带错 token。
     await scope.auth.switchServer(server);
     if (!mounted) return;
+    await scope.servers.markUsed(server.id);
+    if (!mounted) return;
 
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        settings: const RouteSettings(name: MainShell.routeName),
-        builder: (_) => MainShell(serverId: server.id),
-      ),
-    );
+    if (widget.management) {
+      Navigator.of(context).maybePop();
+    }
   }
 }
