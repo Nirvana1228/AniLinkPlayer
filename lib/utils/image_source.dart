@@ -65,6 +65,11 @@ String localPathOf(String source) {
 /// 返回的 Provider 都实现了 `operator ==`（`FileImage` 比路径 + 缩放，
 /// `NetworkImage` 比 URL + 缩放），所以每次 build 重新构造不会击穿
 /// Flutter 的 ImageCache。
-ImageProvider imageProviderFor(String source) => isLocalImageSource(source)
-    ? FileImage(File(localPathOf(source)))
-    : NetworkImage(resolveImageUrl(source));
+ImageProvider imageProviderFor(String source) {
+  // 必须先补全相对地址再判断来源：服务端下发的 `/api/images/bgm?u=...`
+  // 以 `/` 开头，若先过 isLocalImageSource 会被当成 Android 本地路径。
+  final resolved = resolveImageUrl(source);
+  return isLocalImageSource(resolved)
+      ? FileImage(File(localPathOf(resolved)))
+      : NetworkImage(resolved);
+}
