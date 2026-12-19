@@ -9,7 +9,8 @@ import 'package:flutter/painting.dart';
 String? _imageBaseUrl;
 
 /// 设置当前服务器的 baseUrl，用于补全服务端下发的相对图片地址。
-set imageBaseUrl(String? url) => _imageBaseUrl = (url == null || url.isEmpty) ? null : url;
+set imageBaseUrl(String? url) =>
+    _imageBaseUrl = (url == null || url.isEmpty) ? null : url;
 
 /// 把服务端下发的相对图片地址补全成绝对地址；本地路径与绝对 URL 原样返回。
 ///
