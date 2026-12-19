@@ -23,6 +23,7 @@ import 'pages/main_shell.dart';
 import 'pages/server_list_page.dart';
 import 'theme.dart';
 import 'utils/diag_log.dart';
+import 'utils/image_source.dart';
 import 'utils/motion.dart';
 import 'widgets/auth_refresh_overlay.dart';
 
@@ -113,6 +114,9 @@ class _AniLinkPlayerDemoState extends State<AniLinkPlayerDemo> {
 
   AniLinkApi _createApi(ServerProfile? server) {
     final serverId = server?.id;
+    // 服务端 ECH / 代理方案会把封面下发成相对地址（/api/images/bgm?u=...），
+    // 图片解码需要用服务器地址补全；与 API 客户端一起随服务器切换更新。
+    imageBaseUrl = server?.baseUrl;
     return AniLinkApi(
       baseUrl: server?.baseUrl ?? 'http://127.0.0.1',
       serverId: serverId,

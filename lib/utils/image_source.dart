@@ -2,6 +2,30 @@ import 'dart:io';
 
 import 'package:flutter/painting.dart';
 
+/// 服务器 baseUrl，由 App 在创建/切换服务器时设置。
+///
+/// 服务端 Bangumi 网络方案（ECH / 代理）会把封面改写成相对地址
+/// `/api/images/bgm?u=...`，需要拼上服务器地址才能加载。
+String? _imageBaseUrl;
+
+/// 设置当前服务器的 baseUrl，用于补全服务端下发的相对图片地址。
+set imageBaseUrl(String? url) => _imageBaseUrl = (url == null || url.isEmpty) ? null : url;
+
+/// 把服务端下发的相对图片地址补全成绝对地址；本地路径与绝对 URL 原样返回。
+///
+/// 只处理 `/api/` 前缀，避免把下载中心的本地路径
+/// （`/data/user/0/.../cover.jpg`）误判成服务器地址。
+String resolveImageUrl(String source) {
+  final s = source.trim();
+  if (s.isEmpty) return s;
+  if (s.startsWith('//')) return 'https:$s';
+  if (_imageBaseUrl != null && s.startsWith('/api/')) {
+    final base = _imageBaseUrl!;
+    return base.endsWith('/') ? '$base${s.substring(1)}' : '$base$s';
+  }
+  return s;
+}
+
 /// 区分「本地文件」与「网络地址」的图片来源。
 ///
 /// ## 为什么需要这个
@@ -42,4 +66,4 @@ String localPathOf(String source) {
 /// Flutter 的 ImageCache。
 ImageProvider imageProviderFor(String source) => isLocalImageSource(source)
     ? FileImage(File(localPathOf(source)))
-    : NetworkImage(source);
+    : NetworkImage(resolveImageUrl(source));
