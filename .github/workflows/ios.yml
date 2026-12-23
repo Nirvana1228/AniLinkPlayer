@@ -1,0 +1,49 @@
+name: iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios, main]
+    paths:
+      - 'ios/**'
+      - 'lib/**'
+      - 'pubspec.*'
+      - '.github/workflows/ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iphoneos:
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Validate and package unsigned device build
+        run: |
+          mkdir Payload
+          cp -R build/ios/iphoneos/Runner.app Payload/
+          plutil -lint Payload/Runner.app/Info.plist
+          test -x Payload/Runner.app/Runner
+          xcrun lipo -verify_arch arm64 Payload/Runner.app/Runner
+          zip -qry AniLinkPlayer-ios-unsigned.ipa Payload
+          shasum -a 256 AniLinkPlayer-ios-unsigned.ipa > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: |
+            AniLinkPlayer-ios-unsigned.ipa
+            SHA256SUMS.txt
+          if-no-files-found: error
