@@ -10,9 +10,9 @@ AniLinkService 的 Flutter 客户端。面向自建 AniLinkService / NAS 媒体�
 | Windows | 支持构建与播放 | `windows-x64.zip` |
 | macOS | 支持构建与播放 | `macos.zip`（ad-hoc 未公证） |
 | Linux | 支持构建（依赖系统 libmpv） | `linux-x64.tar.gz` |
-| iOS | 可构建未签名 IPA，需自行签名安装 | `ios-unsigned.ipa` |
+| iOS / iPadOS 15+ | [安装与使用说明](doc/IOS.md) · 需自行签名 | `AniLinkPlayer-ios-unsigned.ipa` |
 
-> 亮度、音量、画中画、电池、系统字体枚举等原生增强目前只在 Android 上实现；其它平台会自动回退到安全默认值。
+> iOS 支持亮度恢复、应用内音量、电量、系统字体、锁屏控制、后台播放及画中画。独立构建见 [iOS 工作流](.github/workflows/ios.yml)。
 
 ## 功能
 
@@ -83,13 +83,13 @@ Android 签名需要在仓库 Secrets 中配置 `ANDROID_KEYSTORE_BASE64`、`AND
 flutter test
 ```
 
-当前 130 项测试，覆盖弹幕解析与调度、手势、弹幕输入、字幕脚本、设置解析、分页/模型、认证续签与登出、多服务器隔离、下载元数据合并与进度队列隔离、更新源加速与回退、榜单时间区间、弹窗关闭与状态栏主题匹配等。
+自动化测试覆盖 iOS 通道、后台策略、缓存路径迁移、设置布局，以及弹幕解析与调度、手势、弹幕输入、字幕脚本、设置解析、分页/模型、认证续签与登出、多服务器隔离、下载元数据合并与进度队列隔离、更新源加速与回退、榜单时间区间、弹窗关闭与状态栏主题匹配等。
 
 ## 配置与数据
 
 - 服务器配置、设置、播放进度、待上报队列分别按版本化 key 存储；播放进度与待上报队列按服务器 id 命名空间隔离。
 - 密码与 token 通过 `flutter_secure_storage` 保存（Android Keystore / iOS Keychain）；不要把 keystore、`local.properties`、`key.properties` 或诊断截图提交到仓库。
-- 下载缓存默认位于应用专属外部目录的 `anilink_downloads/<serverId>/` 下，可在下载中心查看与清空。
+- iOS 的下载保存在应用内支持目录，Android 默认位于应用专属外部目录的 `anilink_downloads/<serverId>/` 下，可在下载中心查看与清空。
 - 诊断日志默认仅在 debug 或显式 `--dart-define=ANILINK_DIAG=true` 时启用，写入应用缓存目录。
 
 ## 应用图标
