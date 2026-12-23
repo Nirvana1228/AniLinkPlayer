@@ -1,7 +1,10 @@
 import 'package:anilink_player_demo/data/download_store.dart';
 import 'package:anilink_player_demo/data/player_settings.dart';
 import 'package:anilink_player_demo/data/system_channel.dart';
+import 'package:anilink_player_demo/design/design_tokens.dart';
+import 'package:anilink_player_demo/pages/player_settings_page.dart';
 import 'package:anilink_player_demo/player/playback_controller.dart';
+import 'package:anilink_player_demo/theme.dart';
 import 'package:anilink_player_demo/widgets/danmaku_settings_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -145,6 +148,59 @@ void main() {
     expect(episode['danmakuPath'], isNull);
     expect(episode['subtitlePaths'], isEmpty);
   });
+
+  for (final style in UiStyle.values) {
+    for (final brightness in Brightness.values) {
+      testWidgets('iOS 竖屏、横屏与平板设置面板 ${style.label} ${brightness.name}', (
+        tester,
+      ) async {
+        final draft = ValueNotifier(const PlayerSettings());
+        addTearDown(draft.dispose);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        tester.view.devicePixelRatio = 1;
+        final entries = buildPlayerSettingsEntries(
+          draft: draft,
+          onChanged: null,
+        );
+        final theme = buildTheme(
+          brightness: brightness,
+          accent: AccentPreset.ocean,
+          uiStyle: style,
+        );
+        for (final size in [
+          const Size(320, 640),
+          const Size(812, 375),
+          const Size(1024, 768),
+        ]) {
+          tester.view.physicalSize = size;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: Scaffold(
+                body: Builder(
+                  builder: entries
+                      .firstWhere((e) => e.title == '控制栏与杂项')
+                      .builder,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('播放中返回桌面行为'), findsOneWidget);
+          expect(find.text('播放器页面强制使用高刷新率'), findsNothing);
+          expect(tester.takeException(), isNull);
+        }
+        await tester.tap(find.text('播放中返回桌面行为'));
+        await tester.pumpAndSettle();
+        expect(find.text('不处理'), findsNothing);
+        await tester.tap(find.text('进入画中画'));
+        await tester.pumpAndSettle();
+        expect(draft.value.iosBackgroundPlayback, isTrue);
+        debugDefaultTargetPlatformOverride = null;
+      });
+    }
+  }
 
   testWidgets('iPhone 解码面板只展示可用选项', (tester) async {
     await tester.pumpWidget(

@@ -1,0 +1,59 @@
+name: iOS simulator
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios, main]
+    paths:
+      - '.github/workflows/ios-simulator.yml'
+      - 'ios/Runner/**'
+      - 'ios/RunnerTests/**'
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.7'
+          channel: stable
+          cache: true
+      - name: Select available iPhone
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          print(next(d["udid"] for devices in json.load(sys.stdin)["devices"].values()
+                     for d in devices if d["name"].startswith("iPhone")))')
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug
+      - name: Launch fresh install and check process
+        run: |
+          app=build/ios/iphonesimulator/Runner.app
+          bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" "$app"
+          pid=$(xcrun simctl launch --stdout="$PWD/stdout.log" --stderr="$PWD/stderr.log" "$DEVICE" "$bundle" | awk '{print $NF}')
+          sleep 15
+          xcrun simctl io "$DEVICE" screenshot launch.png
+          test -n "$pid"
+          kill -0 "$pid"
+          if grep -Ei 'Unhandled Exception|MissingPluginException|Fatal error' stderr.log stdout.log; then
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-launch
+          path: |
+            launch.png
+            stdout.log
+            stderr.log
+          if-no-files-found: ignore
