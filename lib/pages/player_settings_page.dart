@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../design/app_sheet.dart';
 
 import '../data/player_settings.dart';
+import '../data/system_channel.dart';
 import '../player/playback_controller.dart';
 import '../widgets/settings_split_view.dart';
 
@@ -410,8 +411,18 @@ List<Widget> _miscItems(
   return [
     PlayerChoiceTile<BackgroundPlaybackAction>(
       title: '播放中返回桌面行为',
-      value: s.backgroundAction,
-      options: BackgroundPlaybackAction.values,
+      value:
+          SystemChannel.isIOS &&
+              s.backgroundAction == BackgroundPlaybackAction.none
+          ? BackgroundPlaybackAction.pause
+          : s.backgroundAction,
+      options: SystemChannel.isIOS
+          ? const [
+              BackgroundPlaybackAction.pause,
+              BackgroundPlaybackAction.keepPlaying,
+              BackgroundPlaybackAction.pictureInPicture,
+            ]
+          : BackgroundPlaybackAction.values,
       labelOf: (v) => v.label,
       onChanged: (v) => onChanged(s.copyWith(backgroundAction: v)),
     ),
@@ -441,17 +452,20 @@ List<Widget> _miscItems(
       value: s.defaultLandscape,
       onChanged: (v) => onChanged(s.copyWith(defaultLandscape: v)),
     ),
-    _switchTile(
-      icon: Icons.high_quality_rounded,
-      title: '播放器页面强制使用高刷新率',
-      subtitle: '开启后自适应刷新率将不会生效',
-      value: s.forceHighRefreshRate,
-      onChanged: (v) => onChanged(s.copyWith(forceHighRefreshRate: v)),
-    ),
+    if (!SystemChannel.isIOS)
+      _switchTile(
+        icon: Icons.high_quality_rounded,
+        title: '播放器页面强制使用高刷新率',
+        subtitle: '开启后自适应刷新率将不会生效',
+        value: s.forceHighRefreshRate,
+        onChanged: (v) => onChanged(s.copyWith(forceHighRefreshRate: v)),
+      ),
     _switchTile(
       icon: Icons.picture_in_picture_alt_rounded,
       title: '小窗模式支持',
-      subtitle: '仅在 Android 10 及以上可用',
+      subtitle: SystemChannel.isIOS
+          ? '返回桌面行为选「进入画中画」后生效'
+          : '仅在 Android 10 及以上可用',
       value: s.pictureInPicture,
       onChanged: (v) => onChanged(s.copyWith(pictureInPicture: v)),
     ),
@@ -896,10 +910,12 @@ List<Widget> _decodeItems(
   return [
     PlayerChoiceTile<HwDecMode>(
       title: '默认解码方式',
-      value: s.hwDec,
-      options: HwDecMode.values,
+      value: s.hwDec.effective,
+      options: HwDecMode.available,
       labelOf: (v) => v.label,
-      hint: '直通性能最好；遇到花屏/黑屏可切「拷贝」或「软件解码」对比',
+      hint: SystemChannel.isIOS
+          ? '自动选择硬件解码，遇到黑屏可切换为软件解码'
+          : '直通性能最好；遇到花屏/黑屏可切「拷贝」或「软件解码」对比',
       onChanged: (v) => onChanged(s.copyWith(hwDec: v)),
     ),
     _switchTile(
@@ -955,13 +971,14 @@ List<Widget> _renderItems(
       onChanged: (v) =>
           onChanged(s.copyWith(deband: v ? DebandMode.on : DebandMode.off)),
     ),
-    _switchTile(
-      icon: Icons.auto_awesome_rounded,
-      title: "使用 'gpu-next' 渲染视频",
-      subtitle: '禁用则用 gpu；色彩管理更强但对驱动要求更高',
-      value: s.gpuNextRendering,
-      onChanged: (v) => onChanged(s.copyWith(gpuNextRendering: v)),
-    ),
+    if (!SystemChannel.isIOS)
+      _switchTile(
+        icon: Icons.auto_awesome_rounded,
+        title: "使用 'gpu-next' 渲染视频",
+        subtitle: '禁用则用 gpu；色彩管理更强但对驱动要求更高',
+        value: s.gpuNextRendering,
+        onChanged: (v) => onChanged(s.copyWith(gpuNextRendering: v)),
+      ),
   ];
 }
 

@@ -7,6 +7,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../data/update_service.dart';
+import '../data/system_channel.dart';
 
 /// 设置页「关于」面板：版本信息、GitHub 更新检查与安装更新包。
 class AboutSettingsPane extends StatefulWidget {
@@ -93,6 +94,8 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text('当前版本：v$_version'),
+                  if (SystemChannel.isIOS)
+                    const Text('iOS 安装包未签名，请从发布页下载并自行签名安装。'),
                   if (info.asset != null) ...[
                     const SizedBox(height: 4),
                     Text(
@@ -124,7 +127,7 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
               onPressed: () => Navigator.of(dialogContext).pop(),
               child: const Text('稍后'),
             ),
-            if (info.asset != null)
+            if (!SystemChannel.isIOS && info.asset != null)
               FilledButton(
                 onPressed: () => Navigator.of(dialogContext).pop('install'),
                 child: const Text('下载并安装'),
@@ -314,7 +317,7 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
                   : const Icon(Icons.system_update_alt_rounded, size: 18),
               label: Text(_checking ? '正在检查…' : '检查更新'),
             ),
-            if (latest != null && asset != null)
+            if (!SystemChannel.isIOS && latest != null && asset != null)
               OutlinedButton.icon(
                 onPressed: _downloading
                     ? null
@@ -338,8 +341,10 @@ class _AboutSettingsPaneState extends State<AboutSettingsPane> {
         ),
         const SizedBox(height: 14),
         Text(
-          '更新检查读取 GitHub latest Release，并自动选择当前平台/架构的安装包。'
-          '更新源：${UpdateConfig.repository}',
+          SystemChannel.isIOS
+              ? 'iOS 需自行签名安装。更新源：${UpdateConfig.repository}'
+              : '更新检查读取 GitHub latest Release，并自动选择当前平台/架构的安装包。'
+                    '更新源：${UpdateConfig.repository}',
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

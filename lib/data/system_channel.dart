@@ -1,17 +1,63 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// 原生通道（见 `android/.../MainActivity.kt`）。
-///
-/// 只承载两件 Flutter 侧拿不到的系统信息：动态色彩与外部目录。
-/// 所有方法都做成「失败返回 null」而不是抛异常——这些是锦上添花的能力，
-/// 拿不到时整个 UI 应该照常工作。
+/// Android MainActivity 和 iOS PlayerSystem 共用的系统能力通道。
+/// 缺少原生实现时，保留播放器基础功能。
 class SystemChannel {
   SystemChannel._();
 
   static const MethodChannel _channel = MethodChannel(
     'xyz.ezsky.anilink/system',
   );
+
+  static bool get isIOS =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  static bool get _mobile =>
+      isIOS || (!kIsWeb && defaultTargetPlatform == TargetPlatform.android);
+
+  static Future<T?> _iosCall<T>(String method, [Object? args]) async {
+    if (!isIOS) return null;
+    try {
+      return await _channel.invokeMethod<T>(method, args);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  static Future<double?> brightness() => _iosCall<double>('getBrightness');
+  static Future<bool?> pipActive() => _iosCall<bool>('pipActive');
+  static Future<bool?> excludeDownloadsFromBackup() =>
+      _iosCall<bool>('excludeDownloadsFromBackup');
+
+  static Future<bool> openPlayback(
+    Future<void> Function(MethodCall) handler,
+  ) async {
+    if (!isIOS) return false;
+    _channel.setMethodCallHandler(handler);
+    return await _iosCall<bool>('openPlayback') ?? false;
+  }
+
+  static Future<void> updatePlayback({
+    required String title,
+    required bool playing,
+    required Duration position,
+    required Duration duration,
+    required double rate,
+  }) => _iosCall<void>('nowPlaying', {
+    'title': title,
+    'playing': playing,
+    'position': position.inMilliseconds / 1000,
+    'duration': duration.inMilliseconds / 1000,
+    'rate': rate,
+  });
+
+  static Future<void> closePlayback() async {
+    if (!isIOS) return;
+    _channel.setMethodCallHandler(null);
+    await _iosCall<void>('closePlayback');
+  }
 
   static int? _sdkInt;
   static Color? _lightAccent;
@@ -59,10 +105,9 @@ class SystemChannel {
 
   /// 设置本窗口屏幕亮度（0..1），传 null 恢复跟随系统。
   ///
-  /// 只影响当前 Activity 窗口，不改系统全局亮度——退出播放页时
-  /// 传 null 即自动还原，不留副作用。手势调亮度靠它。
+  /// Android 覆盖窗口亮度，iOS 在失去焦点时还原屏幕亮度。
   static Future<void> setBrightness(double? value) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!_mobile) return;
     try {
       await _channel.invokeMethod<void>('setBrightness', {
         'value': value ?? -1.0,
@@ -103,7 +148,7 @@ class SystemChannel {
   /// 「在控制栏上显示剩余电量」这项设置以前是个纯摆设：开关能翻，
   /// 没有任何代码去读电量。
   static Future<({int level, bool charging})?> battery() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
+    if (!_mobile) return null;
     try {
       final raw = await _channel.invokeMapMethod<String, Object?>('getBattery');
       if (raw == null) return null;
@@ -128,9 +173,9 @@ class SystemChannel {
     }
   }
 
-  /// 系统是否支持画中画（Android 8.0 起，且厂商得实现该特性）。
+  /// 查询原生画中画支持。
   static Future<bool> isPipSupported() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (!_mobile) return false;
     try {
       return await _channel.invokeMethod<bool>('isPipSupported') ?? false;
     } on Object {
@@ -143,7 +188,7 @@ class SystemChannel {
   /// 真正的触发点在原生 `onUserLeaveHint`：只有「用户主动离开」才该进小窗，
   /// 锁屏/通知栏/权限弹窗不该。
   static Future<void> setPipArmed(bool armed) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (!_mobile) return;
     try {
       await _channel.invokeMethod<void>('setPipArmed', {'armed': armed});
     } on Object {
@@ -153,7 +198,7 @@ class SystemChannel {
 
   /// 立刻进小窗，返回是否成功。
   static Future<bool> enterPip() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    if (!_mobile) return false;
     try {
       return await _channel.invokeMethod<bool>('enterPip') ?? false;
     } on Object {
@@ -182,11 +227,11 @@ class SystemChannel {
     }
   }
 
-  /// 设备上可用的字体族名（系统 `fonts.xml` + `/system/fonts` 文件名）。  ///
+  /// 设备上可用的字体族名。
   /// 字幕字体下拉的数据源：mpv 的 `sub-fonts` 属性在部分构建里为空，
   /// 这里从系统侧枚举，保证用户总能选到一个真实存在的字体。
   static Future<List<String>> fontFamilies() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+    if (!_mobile) {
       return const [];
     }
     try {

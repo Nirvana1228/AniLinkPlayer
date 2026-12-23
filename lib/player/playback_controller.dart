@@ -36,6 +36,12 @@ enum HwDecMode {
 
   const HwDecMode(this.mpvValue, this.label);
 
+  static List<HwDecMode> get available =>
+      SystemChannel.isIOS ? const [autoSafe, software] : values;
+
+  // 旧设置和首次启动都可能读到 Android 专用的 MediaCodec。
+  HwDecMode get effective => available.contains(this) ? this : autoSafe;
+
   final String mpvValue;
   final String label;
 }
@@ -182,7 +188,7 @@ class PlaybackController {
 
     final options = playerSettings ?? const PlayerSettings();
     _settings = options;
-    _hwDec = options.hwDec;
+    _hwDec = options.hwDec.effective;
     _fit = options.videoFit;
 
     // 打开 libass 前先把字体环境准备好：Android 的系统字体对 fontconfig
@@ -211,8 +217,11 @@ class PlaybackController {
     _videoController = VideoController(
       _player,
       configuration: VideoControllerConfiguration(
-        hwdec: options.hwDec.mpvValue,
-        enableHardwareAcceleration: true,
+        hwdec: _hwDec.mpvValue,
+        // iOS 在后台禁止 OpenGL ES。只为后台播放模式切换到 CPU 输出，
+        // 解码仍可使用 VideoToolbox，画中画直接复用 BGRA 帧。
+        enableHardwareAcceleration:
+            !(SystemChannel.isIOS && options.iosBackgroundPlayback),
         scale: 1.0,
       ),
     );
@@ -375,7 +384,7 @@ class PlaybackController {
     }
 
     // gpu-next：新版渲染后端，色彩管理更强但对驱动要求更高。
-    if (options.gpuNextRendering) {
+    if (!SystemChannel.isIOS && options.gpuNextRendering) {
       await set('vo', 'gpu-next');
     }
 
@@ -389,8 +398,11 @@ class PlaybackController {
   ) async {
     final gain = options.volumeGain.clamp(0, 150);
     final volume = (100 + gain).clamp(0, 250);
-    await set('volume', '$volume');
     await set('volume-max', '$volume');
+    await set(
+      'volume',
+      SystemChannel.isIOS ? '${volume * _volume / 100}' : '$volume',
+    );
   }
 
   /// 字幕外观（libass 生效时才有意义）。
@@ -472,6 +484,11 @@ class PlaybackController {
     Future<void> Function(String, String) set,
   ) async {
     if (!options.useLibass) return;
+    if (SystemChannel.isIOS) {
+      final chosen = options.subtitleFontFamily.trim();
+      await set('sub-font', chosen.isEmpty ? 'PingFang SC' : chosen);
+      return;
+    }
     final dir = await SubtitleFontBootstrap.ensureFonts();
     if (dir == null || _disposed) return;
     // fontconfig 的搜索目录：libass 挂轨时在这里找字形。
@@ -571,7 +588,7 @@ class PlaybackController {
       }
     }
 
-    if (options.hwDec != _hwDec) {
+    if (options.hwDec.effective != _hwDec) {
       await setHwDec(options.hwDec);
     }
 
@@ -766,7 +783,9 @@ class PlaybackController {
   }
 
   Future<File> _diagShotFile(String why) async {
-    final dir = await getExternalStorageDirectory();
+    final dir = Platform.isIOS
+        ? await getTemporaryDirectory()
+        : await getExternalStorageDirectory();
     final base = dir ?? Directory.systemTemp;
     final safe = why.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
     return File('${base.path}/subtitle-probe-$safe.png');
@@ -850,7 +869,7 @@ class PlaybackController {
   }
 
   Future<void> pause() async {
-    if (_disposed) return;
+    if (_disposed || !_playerCreated) return;
     await _player.pause();
   }
 
@@ -878,7 +897,8 @@ class PlaybackController {
   Future<void> setVolume(double value) async {
     if (_disposed) return;
     _volume = value.clamp(0, 100);
-    await _player.setVolume(_volume);
+    final gain = SystemChannel.isIOS ? _settings.volumeGain.clamp(0, 150) : 0;
+    await _player.setVolume(_volume * (100 + gain) / 100);
   }
 
   void setFit(VideoFit value) {
@@ -888,6 +908,7 @@ class PlaybackController {
 
   /// 运行时切换硬解码方式（对下一个解码实例生效）。
   Future<void> setHwDec(HwDecMode mode) async {
+    mode = mode.effective;
     if (_disposed || _hwDec == mode) return;
     _hwDec = mode;
     if (!_ready) return;

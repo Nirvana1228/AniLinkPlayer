@@ -371,7 +371,7 @@ Future<HwDecMode?> showDecoderPanel(
       shrinkWrap: true,
       padding: const EdgeInsets.only(bottom: 12),
       children: [
-        for (final mode in HwDecMode.values)
+        for (final mode in HwDecMode.available)
           ListTile(
             leading: Icon(
               mode == current

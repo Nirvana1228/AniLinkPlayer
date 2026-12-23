@@ -32,7 +32,7 @@ enum BackgroundPlaybackAction {
   keepPlaying('继续播放'),
   none('不处理'),
 
-  /// 返回桌面时进小窗（Android 8.0+，且需要「小窗模式支持」开着）。
+  /// 返回桌面时进小窗，需要打开「小窗模式支持」。
   ///
   /// 之前只有前三项，而「小窗模式支持」只是一个孤立的开关——没有任何
   /// 行为挂在它上面，用户开启了也永远不会出现小窗。把「进小窗」做成
@@ -185,6 +185,11 @@ class PlayerSettings {
   final bool showBufferSpeed;
   final bool showBattery;
   final BackgroundPlaybackAction backgroundAction;
+
+  bool get iosBackgroundPlayback =>
+      backgroundAction == BackgroundPlaybackAction.keepPlaying ||
+      (pictureInPicture &&
+          backgroundAction == BackgroundPlaybackAction.pictureInPicture);
 
   // ---- 播放器 ----
   final bool defaultLandscape;

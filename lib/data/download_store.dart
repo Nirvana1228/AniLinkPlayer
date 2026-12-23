@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/anime_detail.dart';
 import '../models/episode_item.dart';
 import '../utils/image_source.dart';
+import 'system_channel.dart';
 
 /// 一条已缓存的剧集。
 ///
@@ -393,6 +394,50 @@ CachedAnime mergeCachedAnime(CachedAnime existing, CachedAnime incoming) {
   );
 }
 
+/// iOS 更新或重签后容器 UUID 可变。索引只保存文件名，读取旧版绝对
+/// 路径时也只接受当前服务器及番剧的子文件，不改动原始详情 JSON。
+void mapIosCachePaths(
+  Map<String, dynamic> anime,
+  String root, {
+  required bool reading,
+}) {
+  final id = CachedEpisode.asIntLoose(anime['animeId']);
+  if (id == null) return;
+  final namespace = root.split('/').last;
+  String? local(Object? value) {
+    if (value is! String) return null;
+    final path = localPathOf(value);
+    final name = path.split('/').last;
+    if (!RegExp(r'^[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+$').hasMatch(name)) {
+      return null;
+    }
+    if (path != name && !path.endsWith('/$namespace/$id/$name')) return null;
+    return reading ? '$root/$id/$name' : name;
+  }
+
+  final cover = anime['coverUrl'];
+  if (cover is String &&
+      !cover.startsWith('https://') &&
+      !cover.startsWith('http://') &&
+      !cover.startsWith('/api/') &&
+      !cover.startsWith('//')) {
+    anime['coverUrl'] = local(cover);
+  }
+  final episodes = anime['episodes'];
+  if (episodes is! List) return;
+  for (final episode in episodes.whereType<Map>()) {
+    episode['videoPath'] = local(episode['videoPath']);
+    episode['danmakuPath'] = local(episode['danmakuPath']);
+    final subtitles = episode['subtitlePaths'];
+    if (subtitles is List) {
+      episode['subtitlePaths'] = subtitles
+          .map(local)
+          .whereType<String>()
+          .toList();
+    }
+  }
+}
+
 /// 下载中心的存储层。
 ///
 /// ## 目录结构
@@ -472,6 +517,12 @@ class DownloadStore extends ChangeNotifier {
   }
 
   static Future<Directory> _resolveBase() async {
+    if (SystemChannel.isIOS) {
+      final base = await defaultBaseRoot();
+      await base.create(recursive: true);
+      await SystemChannel.excludeDownloadsFromBackup();
+      return base;
+    }
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString(_prefsKey);
     var base = await defaultBaseRoot();
@@ -523,13 +574,15 @@ class DownloadStore extends ChangeNotifier {
 
   /// 默认的父目录（实际每个服务器取其下 `<serverId>/` 子目录）。
   static Future<Directory> defaultBaseRoot() async {
-    try {
-      final base = await getExternalStorageDirectory();
-      if (base != null) {
-        return Directory('${base.path}/anilink_downloads');
+    if (!SystemChannel.isIOS) {
+      try {
+        final base = await getExternalStorageDirectory();
+        if (base != null) {
+          return Directory('${base.path}/anilink_downloads');
+        }
+      } on Object {
+        // 无外部存储的机型回落到内部支持目录。
       }
-    } on Object {
-      // 无外部存储的机型回落到内部支持目录。
     }
     final support = await getApplicationSupportDirectory();
     return Directory('${support.path}/anilink_downloads');
@@ -630,9 +683,11 @@ class DownloadStore extends ChangeNotifier {
       if (list is! List) return;
       for (final entry in list) {
         if (entry is! Map) continue;
-        final anime = CachedAnime.fromJson(
-          entry.map((k, v) => MapEntry(k.toString(), v)),
-        );
+        final data = entry.map((k, v) => MapEntry(k.toString(), v));
+        if (SystemChannel.isIOS) {
+          mapIosCachePaths(data, _root.path, reading: true);
+        }
+        final anime = CachedAnime.fromJson(data);
         if (anime != null) _anime[anime.animeId] = anime;
       }
     } on Object catch (error) {
@@ -645,7 +700,15 @@ class DownloadStore extends ChangeNotifier {
     final file = _indexFile;
     final payload = jsonEncode({
       'version': 1,
-      'animes': _anime.values.map((a) => a.toJson()).toList(growable: false),
+      'animes': _anime.values
+          .map((anime) {
+            final data = anime.toJson();
+            if (SystemChannel.isIOS) {
+              mapIosCachePaths(data, _root.path, reading: false);
+            }
+            return data;
+          })
+          .toList(growable: false),
     });
     final task = _writeChain.then((_) async {
       await file.parent.create(recursive: true);

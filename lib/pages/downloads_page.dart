@@ -751,20 +751,28 @@ class _StorageSheetState extends State<_StorageSheet> {
                 ),
               )
             else ...[
-              _action(
-                theme,
-                icon: Icons.drive_folder_upload_rounded,
-                title: '更换下载文件夹',
-                subtitle: '选一个可写目录，已有缓存会自动搬过去',
-                onTap: () => unawaited(_pickDirectory()),
-              ),
-              _action(
-                theme,
-                icon: Icons.restart_alt_rounded,
-                title: '恢复默认位置',
-                subtitle: '应用专属外部目录，免权限',
-                onTap: () => unawaited(_resetDefault()),
-              ),
+              if (Platform.isIOS)
+                const ListTile(
+                  leading: Icon(Icons.folder_outlined),
+                  title: Text('应用内离线缓存'),
+                  subtitle: Text('保存在此设备上，删除应用后缓存也会移除。'),
+                )
+              else ...[
+                _action(
+                  theme,
+                  icon: Icons.drive_folder_upload_rounded,
+                  title: '更换下载文件夹',
+                  subtitle: '选一个可写目录，已有缓存会自动搬过去',
+                  onTap: () => unawaited(_pickDirectory()),
+                ),
+                _action(
+                  theme,
+                  icon: Icons.restart_alt_rounded,
+                  title: '恢复默认位置',
+                  subtitle: '应用专属外部目录，免权限',
+                  onTap: () => unawaited(_resetDefault()),
+                ),
+              ],
               if (totalAnimes > 0)
                 _action(
                   theme,

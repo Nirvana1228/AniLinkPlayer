@@ -298,8 +298,8 @@ class _PlayerSettingsListViewState extends State<PlayerSettingsListView> {
               _choiceTile<HwDecMode>(
                 theme,
                 title: '解码方式',
-                value: s.hwDec,
-                options: HwDecMode.values,
+                value: s.hwDec.effective,
+                options: HwDecMode.available,
                 labelOf: (v) => v.label,
                 onChanged: (v) => widget.onChanged(s.copyWith(hwDec: v)),
               ),
