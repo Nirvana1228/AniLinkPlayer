@@ -23,7 +23,8 @@ jobs:
         with:
           flutter-version: '3.47.7'
           channel: stable
-          cache: true
+          # Avoid uploading the multi-GB SDK in a post-job step on slow hosts.
+          cache: false
       - name: Select available iPhone
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c '
